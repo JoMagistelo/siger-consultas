@@ -2,10 +2,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 from openpyxl import load_workbook
 from core import preparar
 from nomina import (Resultado, analizar_respuesta, preparar_nombres, es_respuesta,
-                    exportar_nomina, API)
+                    exportar_nomina, normalizar, consultar, API)
 
 
 def respuesta(filas, total=None):
@@ -34,6 +35,36 @@ class NominaTests(unittest.TestCase):
     def test_nombres(self):
         self.assertEqual(preparar_nombres(" persona  prueba\nPERSONA PRUEBA\notra persona"),
                          ["PERSONA PRUEBA", "OTRA PERSONA"])
+
+    def test_normalizar_acentos_y_espacios(self):
+        self.assertEqual(normalizar("  José   Álvarez  Muñoz "), "JOSE ALVAREZ MUNOZ")
+        self.assertEqual(normalizar("María Güemes"), "MARIA GUEMES")
+        self.assertEqual(normalizar("Jose\u0301 Pe\u0301rez"), "JOSE PEREZ")
+        self.assertEqual(normalizar("JOSE PEREZ"), "JOSE PEREZ")
+
+    def test_deduplicar_nombres_normalizados(self):
+        self.assertEqual(preparar_nombres("José Pérez\nJOSE PEREZ\nMaría López"),
+                         ["JOSE PEREZ", "MARIA LOPEZ"])
+
+    def test_consultar_envia_sin_acentos_y_conserva_respuesta(self):
+        pagina = MagicMock()
+        evento = pagina.expect_response.return_value.__enter__.return_value
+        evento.value.status = 200
+        dato = fila()
+        dato["nombre"] = "JOSÉ PÉREZ"
+        dato["institution"] = "INSTITUCIÓN FICTICIA"
+        evento.value.json.return_value = respuesta([dato])
+        with patch("nomina.clic_opcional"):
+            total, detalles = consultar(pagina, " José  Pérez ")
+        pagina.locator.assert_any_call("#apfName")
+        pagina.locator.return_value.fill.assert_called_once_with("JOSE PEREZ", timeout=15000)
+        filtro = pagina.expect_response.call_args.args[0]
+        r = SimpleNamespace(url=API, request=SimpleNamespace(method="POST",
+            post_data_json={"operationName": "consultaNombre", "variables": {"nombre": "JOSE PEREZ"}}))
+        self.assertTrue(filtro(r))
+        self.assertEqual(total, 1)
+        self.assertEqual(detalles[0]["nombre"], "JOSÉ PÉREZ")
+        self.assertEqual(detalles[0]["institution"], "INSTITUCIÓN FICTICIA")
 
     def test_correlacion(self):
         r = SimpleNamespace(url=API, request=SimpleNamespace(method="POST",
