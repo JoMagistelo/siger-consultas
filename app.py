@@ -373,7 +373,7 @@ class Navegador(threading.Thread):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('SIGER 2.0 | Consultas' +
+        self.title('SIGER 2.0 | Nómina APF | Consultas' +
                    (' | Portátil' if getattr(sys, 'frozen', False) else ''))
         self.geometry('1040x715')
         self.minsize(870, 590)
@@ -396,8 +396,18 @@ class App(tk.Tk):
         estilo.configure('TButton', font=('Segoe UI Semibold', 10), padding=8)
         estilo.configure('Treeview', rowheight=29, font=('Segoe UI', 9))
         estilo.configure('Treeview.Heading', font=('Segoe UI Semibold', 9))
-        caja = ttk.Frame(self, padding=18)
-        caja.pack(fill='both', expand=True)
+        from nomina_ui import NominaTab
+        notebook = ttk.Notebook(self)
+        notebook.pack(fill='both', expand=True)
+        caja = ttk.Frame(notebook, padding=18)
+        notebook.add(caja, text='SIGER 2.0')
+        self.nomina = NominaTab(notebook, self)
+        notebook.add(self.nomina, text='Nómina APF')
+        pnt = ttk.Frame(notebook, padding=24)
+        notebook.add(pnt, text='PNT')
+        ttk.Label(pnt, text='Plataforma Nacional de Transparencia',
+                  font=('Segoe UI Semibold', 17)).pack(anchor='w')
+        ttk.Label(pnt, text='Este módulo se está implementando.').pack(anchor='w', pady=12)
         encabezado = ttk.Frame(caja)
         encabezado.pack(fill='x', pady=(0, 11))
         tk.Label(encabezado, text='SIGER 2.0', bg='#F4F7FB', fg='#193B60',
@@ -625,6 +635,7 @@ class App(tk.Tk):
         self.after(150, self._procesar_eventos)
 
     def _cerrar(self):
+        self.nomina.cancelar.set()
         self.motor.cancelar.set()
         self.comandos.put(('salir', None))
         self.destroy()
