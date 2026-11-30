@@ -1,4 +1,4 @@
-# SIGER Consultas · v0.3 (beta)
+# SIGER Consultas · v0.4 (beta)
 
 Aplicación de escritorio para consultar **socios (personas)** y **razones sociales** en SIGER 2.0. Extrae el total de registros de la respuesta AJAX. **No confirma por sí sola la identidad de un socio.** El modo secuencial ya fue validado por el usuario contra la web real; el modo paralelo es experimental.
 
@@ -42,3 +42,29 @@ Chrome moderno no admite depuración remota del perfil predeterminado. No expong
 - La luz verde indica disponibilidad del formulario de Consulta pública. Una sesión que caduca se detecta como error en las consultas.
 
 Pruebas: `python -m unittest discover -s tests -v`.
+
+
+## Nómina Transparente APF
+
+La pestaña Nómina APF funciona independientemente de SIGER, incluso durante una consulta de este último. Permite pegar una lista, importar TXT/CSV/XLSX o incorporar los nombres corregidos de SIGER. El navegador se ejecuta en modo invisible de forma predeterminada; la opción de diagnóstico permite verlo. Se usa el formulario público y se lee su respuesta GraphQL, sin almacenar claves API ni copiar sesiones.
+
+- Verde: una o más coincidencias; se indica el total. Doble clic o Ver coincidencias abre todas las filas con nombre, institución, puesto y remuneraciones.
+- SIN RESULTADOS: respuesta válida con cero coincidencias. ERROR: consulta no verificada; no equivale a ausencia de registros.
+- Detener: finaliza la consulta en curso y conserva los resultados parciales.
+- Exportar Excel: una fila por coincidencia y una fila por consulta sin coincidencias/error/pendiente. Se puede incluir la hoja SIGER. La fecha de consulta no es el periodo de nómina, que aún no está disponible en el extractor.
+- Una coincidencia de nombre no confirma identidad. El módulo PNT solo muestra que está en implementación.
+- No subir archivos de resultados, credenciales ni expedientes al repositorio público.
+
+### Instalación para desarrolladores Windows
+
+Con Git, Python 3.11+ y Chrome o Edge instalados, ejecutar en PowerShell de VS Code desde la carpeta donde se guardará el proyecto:
+
+```powershell
+git clone https://github.com/JoMagistelo/siger-consultas.git
+Set-Location siger-consultas
+py -3 -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+& .\.venv\Scripts\python.exe app.py
+```
+
+No es necesario descargar Chromium si Chrome/Edge ya está instalado. Para probar una rama antes de fusionarla, clonar con `--branch NOMBRE_DE_RAMA`. No es necesario activar el entorno ni cambiar la política de ejecución.
