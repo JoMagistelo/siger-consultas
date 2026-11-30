@@ -48,6 +48,7 @@ Pruebas: `python -m unittest discover -s tests -v`.
 
 La pestaña Nómina APF funciona independientemente de SIGER, incluso durante una consulta de este último. Permite pegar una lista, importar TXT/CSV/XLSX o incorporar los nombres corregidos de SIGER. El navegador se ejecuta en modo invisible de forma predeterminada; la opción de diagnóstico permite verlo. Se usa el formulario público y se lee su respuesta GraphQL, sin almacenar claves API ni copiar sesiones.
 
+- Los criterios de búsqueda de Nómina se normalizan a mayúsculas, sin diacríticos (incluida Ñ → N y Ü → U) y sin espacios repetidos; se aplica al pegar, importar o reutilizar personas de SIGER. Los resultados devueltos conservan su escritura original. SIGER no cambia.
 - Verde: una o más coincidencias; se indica el total. Doble clic o Ver coincidencias abre todas las filas con nombre, institución, puesto y remuneraciones.
 - SIN RESULTADOS: respuesta válida con cero coincidencias. ERROR: consulta no verificada; no equivale a ausencia de registros.
 - Detener: finaliza la consulta en curso y conserva los resultados parciales.

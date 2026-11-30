@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import math
 import sys
+import unicodedata
 from pathlib import Path
 
 URL = "https://nominatransparente.rhnet.gob.mx/nomina-APF"
@@ -14,7 +15,9 @@ API = "https://services.buengobierno.gob.mx/nomina/consultas/"
 
 
 def normalizar(nombre):
-    return " ".join(str(nombre).split()).upper()
+    """Criterio de Nómina APF sin diacríticos; no altera datos devueltos."""
+    texto = unicodedata.normalize("NFD", " ".join(str(nombre).split()).upper())
+    return "".join(c for c in texto if not unicodedata.combining(c))
 
 
 def preparar_nombres(texto):
@@ -96,6 +99,10 @@ def abrir_pagina(contexto):
 
 
 def consultar(pagina, nombre):
+    # Garantiza el criterio normalizado incluso si se invoca fuera de la interfaz.
+    nombre = normalizar(nombre)
+    if len(nombre.split()) < 2:
+        raise ValueError("Ingresa al menos dos palabras.")
     campo = pagina.locator("#apfName")
     campo.fill(nombre, timeout=15000)
     buscar = pagina.locator("a.btn.btn-custom:visible").filter(has_text="Buscar")
@@ -132,6 +139,7 @@ def ejecutar_lote(nombres, cancelar, avisos, visible=False):
                     for indice, nombre in nombres:
                         if cancelar.is_set():
                             break
+                        nombre = normalizar(nombre)
                         avisos.put(("trabajando", indice))
                         resultado = Resultado(nombre, fecha=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                         try:
