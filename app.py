@@ -675,4 +675,8 @@ if __name__ == '__main__':
                 print('ERROR AUTOPRUEBA:', str(exc), file=sys.stderr)
             raise SystemExit(1)
         raise SystemExit(0)
-    App().mainloop()
+    if '--legacy-ui' in sys.argv:
+        App().mainloop()
+    else:
+        from app_flet import run
+        run(Navegador)

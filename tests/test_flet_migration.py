@@ -1,0 +1,147 @@
+"""Pruebas sin acceso al portal: estado de vista y controles Flet."""
+import asyncio
+import queue
+import threading
+import unittest
+from unittest.mock import Mock
+
+from app_flet import build_workspace, prepare_siger, pending_siger, prepare_nomina, filtered_indices, PAGE_SIZE
+from core import aplicar_edicion
+from dgec_ui import header, GREEN, VERSION
+
+
+class FakeWorker:
+    def __init__(self, avisos, comandos):
+        self.avisos, self.comandos = avisos, comandos
+        self.cancelar = threading.Event()
+    def start(self):
+        pass
+    def is_alive(self):
+        return True
+
+
+class TestMigration(unittest.TestCase):
+    def test_criteria_preserved(self):
+        records = prepare_siger("NOMBRE FICTICIO PRUEBA\n | PRUEBA | ", "PERSONA", [])
+        aplicar_edicion(records[0], "materno", "")
+        records[1].estado = "SIN RESULTADOS"
+        refreshed = prepare_siger("NOMBRE FICTICIO PRUEBA\n | PRUEBA | ", "PERSONA", records)
+        self.assertEqual(refreshed[0].materno, "")
+        self.assertEqual(len(pending_siger(refreshed)), 1)
+
+    def test_nomina_normalization(self):
+        records = prepare_nomina("NÓMBRE PRUEBA\nNOMBRE PRUEBA", [])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].consulta, "NOMBRE PRUEBA")
+
+    def test_ui_and_event_contract(self):
+        page = Mock()
+        workspace, siger, nomina = build_workspace(page, FakeWorker)
+        self.assertTrue(workspace.expand)
+        self.assertTrue(siger.import_button.disabled)
+        self.assertTrue(nomina.import_button.disabled)
+        self.assertEqual(len(header("Prueba", lambda e: None)), 3)
+        siger.input.value = "NOMBRE FICTICIO PRUEBA"
+        siger.start_batch("consultar")
+        action, pending = siger.comandos.get_nowait()
+        self.assertEqual(action, "consultar")
+        self.assertEqual(len(pending), 1)
+        self.assertTrue(siger.input.disabled)
+        self.assertFalse(nomina.input.disabled)
+        siger.avisos.put(("trabajando", {"indice": 0}))
+        siger.avisos.put(("fila", {"indice": 0, "estado": "ENCONTRADO", "cantidad": 2, "mensaje": "Prueba"}))
+        siger.avisos.put(("fin", {}))
+        siger.drain()
+        self.assertEqual(siger.records[0].registros, 2)
+        self.assertFalse(siger.running)
+        self.assertEqual(siger.progress.value, 1)
+        self.assertFalse(siger.export.disabled)
+        self.assertEqual(len(nomina.records), 0)
+
+    def test_pagination(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "\n".join(f"NOMBRE PRUEBA {i}" for i in range(PAGE_SIZE + 5))
+        siger.prepare()
+        siger.refresh(update=False)
+        self.assertEqual(len(siger.body.controls), PAGE_SIZE)
+        siger.offset = PAGE_SIZE
+        siger.refresh(update=False)
+        self.assertEqual(len(siger.body.controls), 5)
+
+
+    def test_filters_toggle_empty_and_preserve_source_indices(self):
+        page = Mock()
+        _, siger, _ = build_workspace(page, FakeWorker)
+        siger.input.value = "NOMBRE FICTICIO UNO\nNOMBRE FICTICIO DOS\nNOMBRE FICTICIO TRES\nNOMBRE FICTICIO CUATRO"
+        siger.prepare()
+        siger.records[1].estado = "ENCONTRADO"
+        siger.records[1].registros = 3
+        siger.records[2].estado = "SIN RESULTADOS"
+        siger.records[3].estado = "CONSULTANDO"
+        self.assertEqual(filtered_indices(siger.records, 1), [1])
+        self.assertEqual(filtered_indices(siger.records, 4), [0, 3])
+        asyncio.run(siger.toggle_filter(1, None))
+        self.assertEqual(siger.active_filter, 1)
+        self.assertEqual(siger.metric_cards[1].border.top.color, GREEN)
+        self.assertEqual(siger.range.value, "1–1 de 1")
+        self.assertEqual(len(siger.records), 4)
+        asyncio.run(siger.toggle_filter(1, None))
+        self.assertIsNone(siger.active_filter)
+        self.assertEqual(siger.range.value, "1–4 de 4")
+        asyncio.run(siger.toggle_filter(3, None))
+        self.assertEqual(siger.range.value, "0 registros")
+        self.assertTrue(siger.previous.disabled)
+        self.assertTrue(siger.next.disabled)
+        self.assertEqual(filtered_indices(siger.records, 3), [])
+        self.assertEqual(siger.values[0].value, "4")
+        asyncio.run(siger.toggle_filter(3, None))
+        self.assertEqual(siger.range.value, "1–4 de 4")
+
+    def test_filter_refreshes_during_batch_and_details_use_original_index(self):
+        page = Mock()
+        _, siger, _ = build_workspace(page, FakeWorker)
+        siger.input.value = "PERSONA FICTICIA UNO\nPERSONA FICTICIA DOS"
+        siger.start_batch("consultar")
+        asyncio.run(siger.toggle_filter(1, None))
+        self.assertEqual(siger.range.value, "0 registros")
+        siger.avisos.put(("fila", {"indice": 1, "estado": "ENCONTRADO", "cantidad": 2, "mensaje": "Prueba"}))
+        siger.drain()
+        self.assertEqual(siger.range.value, "1–1 de 1")
+        asyncio.run(siger.details(1, None))
+        dialog = page.show_dialog.call_args.args[0]
+        self.assertIn("PERSONA FICTICIA DOS", dialog.content.controls[0].value)
+        self.assertEqual(len(siger.records), 2)
+
+    def test_nomina_filter_and_rpc_connection_indicator(self):
+        _, siger, nomina = build_workspace(Mock(), FakeWorker)
+        nomina.input.value = "PERSONA UNO\nPERSONA DOS"
+        nomina.prepare()
+        nomina.records[0].estado = "ERROR"
+        asyncio.run(nomina.toggle_filter(3, None))
+        self.assertEqual(nomina.range.value, "1–1 de 1")
+        self.assertIsNone(siger.active_filter)
+        for status, color, connected in (("ACTIVA", "#22C55E", True),
+                                         ("ESPERANDO", "#F59E0B", False),
+                                         ("DESCONECTADA", "#9CA3AF", False)):
+            siger.avisos.put(("estado", {"valor": status}))
+            siger.drain()
+            self.assertEqual(siger.session_light.bgcolor, color)
+            self.assertEqual(siger.connected, connected)
+        self.assertEqual(VERSION, "1.0.0")
+
+    def test_filtered_pagination(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "\n".join(f"NOMBRE PRUEBA {i}" for i in range(PAGE_SIZE * 2 + 5))
+        siger.prepare()
+        for i, record in enumerate(siger.records):
+            record.estado = "ENCONTRADO" if i % 2 == 0 else "SIN RESULTADOS"
+        asyncio.run(siger.toggle_filter(1, None))
+        self.assertEqual(len(siger.body.controls), PAGE_SIZE)
+        asyncio.run(siger.next_page(None))
+        self.assertEqual(len(siger.body.controls), 3)
+        asyncio.run(siger.toggle_filter(1, None))
+        self.assertEqual(siger.offset, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
