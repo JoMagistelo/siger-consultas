@@ -1,4 +1,12 @@
-# SIGER Consultas · v0.4 (beta)
+# SIGER Consultas · v0.5 (beta)
+
+## Interfaz Flet DGEC
+
+La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
+
+Para probar en Windows: ejecuta `INSTALAR.bat` y luego `INICIAR.bat`. En Flet, pulsa una celda del criterio para abrir el editor y guarda con Enter o el botón Guardar. Las tablas muestran hasta 80 filas por página; los botones de paginación no limitan las consultas ni la exportación. Los resultados de Nómina se abren seleccionando una fila y pulsando Ver coincidencias.
+
+
 
 Aplicación de escritorio para consultar **socios (personas)** y **razones sociales** en SIGER 2.0. Extrae el total de registros de la respuesta AJAX. **No confirma por sí sola la identidad de un socio.** El modo secuencial ya fue validado por el usuario contra la web real; el modo paralelo es experimental.
 
@@ -21,7 +29,7 @@ Ver [Guía de distribución portátil](GUIA_PORTABLE.md) y [paso a paso para cap
 5. Pulsa **Consultar lista** para el modo seguro (una consulta a la vez). Opcionalmente, **Consultar 2 a la vez (beta)** intenta dos vistas independientes de JSF, con dos `ViewState` distintos y un máximo de dos solicitudes simultáneas; si SIGER no permite inicializarlas, vuelve automáticamente al modo uno a uno. **No garantiza más velocidad**, y aún requiere una prueba real con SIGER.
 6. Pulsa **Exportar Excel** cuando termine el lote. Si hay entradas repetidas con exactamente los mismos criterios, se envía una sola consulta y se aplica el mismo resultado a todas esas filas.
 
-**Separación de nombres:** últimas dos palabras = apellidos, todas las anteriores = nombre(s). Ejemplo: `JOSE LUIS CRUZ GOMEZ` → `JOSE LUIS | CRUZ | GOMEZ`. No se adivinan apellidos compuestos: **haz doble clic sobre una celda de la vista previa** (entrada completa, nombre(s), paterno o materno), edita directamente, pulsa **Enter** para aceptar o **Escape** para descartar. En empresas se edita la primera columna. Cada cambio invalida el resultado anterior de esa fila, de modo que se consulta el valor efectivamente corregido. Las correcciones se conservan mientras su línea original permanezca en el área de entrada. **En búsquedas de PERSONA puedes dejar en blanco cualquiera de las tres celdas individualmente** (Nombre(s), Paterno o Materno); la aplicación enviará ese campo vacío. Debe quedar al menos un criterio con texto para evitar una consulta sin filtros. La primera columna de origen y la razón social deben tener texto. También puedes pegar `MARIA JOSE | DE LA CRUZ | GOMEZ` o ` | CRUZ | ` (tres campos separados por `|`, aunque algunos estén vacíos). La vista previa evita buscar silenciosamente con campos incorrectos.
+**Separación de nombres:** últimas dos palabras = apellidos, todas las anteriores = nombre(s). Ejemplo: `JOSE LUIS CRUZ GOMEZ` → `JOSE LUIS | CRUZ | GOMEZ`. No se adivinan apellidos compuestos: **pulsa una celda de la vista previa (doble clic en la interfaz anterior)** (entrada completa, nombre(s), paterno o materno), edita el criterio, pulsa **Enter** para aceptar o **Cancelar** para descartar (Escape en la interfaz anterior). En empresas se edita la primera columna. Cada cambio invalida el resultado anterior de esa fila, de modo que se consulta el valor efectivamente corregido. Las correcciones se conservan mientras su línea original permanezca en el área de entrada. **En búsquedas de PERSONA puedes dejar en blanco cualquiera de las tres celdas individualmente** (Nombre(s), Paterno o Materno); la aplicación enviará ese campo vacío. Debe quedar al menos un criterio con texto para evitar una consulta sin filtros. La primera columna de origen y la razón social deben tener texto. También puedes pegar `MARIA JOSE | DE LA CRUZ | GOMEZ` o ` | CRUZ | ` (tres campos separados por `|`, aunque algunos estén vacíos). La vista previa evita buscar silenciosamente con campos incorrectos.
 
 **Chrome y sesiones:** se intenta conectar a un Chrome habilitado en `127.0.0.1:9222`; un Chrome normal ya abierto **no permite** adjuntar Playwright retroactivamente. Si no existe esa conexión, se abre Chrome con perfil independiente persistente en `%LOCALAPPDATA%\SIGERConsultas\ChromeProfile`, que conserva la sesión y las preferencias **si SIGER no la caduca**. Es normal que el primer inicio exija iniciar sesión de nuevo. Por seguridad, no se lee ni copia el perfil principal de Chrome ni se extraen contraseñas o cookies. No se automatiza CAPTCHA. El indicador verde significa formulario disponible y ViewState presente, no una comprobación independiente del permiso del servidor.
 
@@ -46,10 +54,10 @@ Pruebas: `python -m unittest discover -s tests -v`.
 
 ## Nómina Transparente APF
 
-La pestaña Nómina APF funciona independientemente de SIGER, incluso durante una consulta de este último. Permite pegar una lista, importar TXT/CSV/XLSX o incorporar los nombres corregidos de SIGER. El navegador se ejecuta en modo invisible de forma predeterminada; la opción de diagnóstico permite verlo. Se usa el formulario público y se lee su respuesta GraphQL, sin almacenar claves API ni copiar sesiones.
+La pestaña Nómina APF funciona independientemente de SIGER, incluso durante una consulta de este último. En Flet permite pegar una lista o incorporar los nombres corregidos de SIGER; la importación genérica TXT/CSV/XLSX permanece en la interfaz anterior. El navegador se ejecuta en modo invisible de forma predeterminada; la opción de diagnóstico permite verlo. Se usa el formulario público y se lee su respuesta GraphQL, sin almacenar claves API ni copiar sesiones.
 
 - Los criterios de búsqueda de Nómina se normalizan a mayúsculas, sin diacríticos (incluida Ñ → N y Ü → U) y sin espacios repetidos; se aplica al pegar, importar o reutilizar personas de SIGER. Los resultados devueltos conservan su escritura original. SIGER no cambia.
-- Verde: una o más coincidencias; se indica el total. Doble clic o Ver coincidencias abre todas las filas con nombre, institución, puesto y remuneraciones.
+- Verde: una o más coincidencias; se indica el total. Seleccionar una fila y pulsar Ver coincidencias (doble clic en la interfaz anterior) abre todas las filas con nombre, institución, puesto y remuneraciones.
 - SIN RESULTADOS: respuesta válida con cero coincidencias. ERROR: consulta no verificada; no equivale a ausencia de registros.
 - Detener: finaliza la consulta en curso y conserva los resultados parciales.
 - Exportar Excel: una fila por coincidencia y una fila por consulta sin coincidencias/error/pendiente. Se puede incluir la hoja SIGER. La fecha de consulta no es el periodo de nómina, que aún no está disponible en el extractor.
