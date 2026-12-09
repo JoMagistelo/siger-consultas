@@ -17,6 +17,10 @@ on:
     paths:
       - 'app.py'
       - 'core.py'
+      - 'app_flet.py'
+      - 'dgec_*.py'
+      - 'nomina*.py'
+      - 'tests/**'
       - 'requirements.txt'
       - 'GUIA_PORTABLE.md'
       - '.github/workflows/windows-portable.yml'
@@ -25,6 +29,10 @@ on:
     paths:
       - 'app.py'
       - 'core.py'
+      - 'app_flet.py'
+      - 'dgec_*.py'
+      - 'nomina*.py'
+      - 'tests/**'
       - 'requirements.txt'
       - 'GUIA_PORTABLE.md'
       - '.github/workflows/windows-portable.yml'
@@ -49,7 +57,7 @@ jobs:
       - name: Instalar herramientas de compilacion
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt "pyinstaller>=6.10,<7"
+          python -m pip install -r requirements.txt "pyinstaller>=6.19,<7"
 
       - name: Pruebas del proyecto
         run: python -m unittest discover -s tests -v
@@ -71,7 +79,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: '0'
         run: |
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name SIGER-Consultas --collect-all playwright --collect-all openpyxl app.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name SIGER-Consultas --collect-all playwright --collect-all openpyxl --collect-all flet --collect-all flet_desktop app.py
           if ($LASTEXITCODE -ne 0) { throw 'Fallo PyInstaller' }
 
       - name: Autoprueba del EXE final (incluyendo navegador sin Internet)
