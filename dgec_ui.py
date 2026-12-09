@@ -1,6 +1,6 @@
 """Componentes visuales institucionales, sin dependencias de los motores."""
-from pathlib import Path
-import sys
+import base64
+from dgec_logo import LOGO_BASE64
 import flet as ft
 
 GREEN = "#1F4D3A"
@@ -13,8 +13,6 @@ ROW_ALT = "#FAFAF8"
 DANGER = "#A63D40"
 WHITE = "#FFFFFF"
 VERSION = "0.5.0"
-ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-LOGO = ROOT / "assets" / "logo_gobierno_mexico.png"
 
 
 def configure(page):
@@ -43,8 +41,7 @@ def configure(page):
 
 
 def header(title, help_handler):
-    logo = (ft.Image(src=str(LOGO), width=108, height=42, fit=ft.BoxFit.CONTAIN)
-            if LOGO.is_file() else ft.Icon(ft.Icons.DESCRIPTION_OUTLINED, color=GREEN, size=36))
+    logo = ft.Image(src=base64.b64decode(LOGO_BASE64), width=108, height=42, fit=ft.BoxFit.CONTAIN)
     return [
         ft.Row([
             ft.Container(logo, width=116, height=46, alignment=ft.Alignment.CENTER),
@@ -104,7 +101,7 @@ def cell(value, width, *, color=None, handler=None, tooltip=None):
 
 
 def notice(page, title, message, confirm=None):
-    def accept(e):
+    async def accept(e):
         page.pop_dialog()
         if confirm:
             confirm()
