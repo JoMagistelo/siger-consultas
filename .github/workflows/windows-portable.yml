@@ -74,6 +74,12 @@ jobs:
           }
           Write-Host "Chromium incluido: $browserDir"
 
+      - name: Integracion Nomina APF con Chromium (sin portal real)
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: '0'
+          NOMINA_BROWSER_TEST: '1'
+        run: python -m unittest discover -s tests -p test_nomina_browser.py -v
+
       - name: Crear EXE portatil
         shell: pwsh
         env:
