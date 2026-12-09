@@ -127,10 +127,10 @@ def abrir_pagina(contexto, fase=lambda texto: None):
             # Revisar overlays primero, aunque el campo exista debajo de ellos.
             if continuar.is_visible():
                 fase("Abriendo el sitio de Nómina…")
-                clic_opcional(continuar, min(1000, restante()))
+                clic_opcional(continuar, max(1, min(1000, restante())))
             elif aceptar.is_visible():
                 fase("Cerrando aviso de Nómina…")
-                clic_opcional(aceptar, min(1000, restante()))
+                clic_opcional(aceptar, max(1, min(1000, restante())))
             elif campo.is_visible():
                 try:
                     # trial espera que sea accionable sin modificar el formulario.
@@ -157,6 +157,9 @@ def consultar(pagina, nombre, fase=lambda texto: None):
     if len(nombre.split()) < 2:
         raise ValueError("Ingresa al menos dos palabras.")
     fase("Introduciendo criterio en el formulario…")
+    aviso = pagina.locator(".swal2-confirm:visible")
+    if aviso.is_visible():
+        clic_opcional(aviso)
     campo = pagina.locator("#apfName")
     campo.fill(nombre, timeout=ACCION_TIMEOUT_MS)
     buscar = pagina.locator("a.btn.btn-custom:visible").filter(has_text="Buscar")
@@ -185,8 +188,9 @@ def ejecutar_lote(nombres, cancelar, avisos, visible=False):
     etapa = "Inicializando Playwright"
     def fase(texto):
         nonlocal etapa
-        etapa = texto
-        avisos.put(("fase", texto))
+        if etapa != texto:
+            etapa = texto
+            avisos.put(("fase", texto))
 
     try:
         with sync_playwright() as pw:
