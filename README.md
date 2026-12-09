@@ -1,6 +1,6 @@
-# Sistema de Consultas de Información · v1.0.0
+# Sistema de Consultas de Información · v1.0.1
 
-## Interfaz Flet DGEC · 1.0.0
+## Interfaz Flet DGEC · 1.0.1
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
@@ -51,6 +51,15 @@ Chrome moderno no admite depuración remota del perfil predeterminado. No expong
 
 Pruebas: `python -m unittest discover -s tests -v`.
 
+
+## Correcciones 1.0.1
+
+- Selector Persona/Empresa sin altura forzada y con separación vertical respecto a la conexión y al botón Importar Archivo.
+- Nómina APF muestra la fase de ejecución (navegador, portal, formulario, envío y validación). La carga del formulario comparte un presupuesto de 45 s (navegación hasta 30 s dentro de ese presupuesto); el servicio tiene 30 s para completar la respuesta después de iniciar la espera. La apertura del navegador puede intentar hasta tres canales, 15 s por canal. No son garantías de latencia del portal ni del cierre del navegador.
+- Los avisos opcionales de entrada se cierran solo cuando están presentes; ya no se espera 15 s por cada aviso ausente ni se añade la pausa fija después de cada respuesta.
+- Si el portal no llega a estar disponible, la fila intentada queda en ERROR y las restantes pendientes; no se repite el arranque fallido por cada nombre. No se confunde un timeout con cero coincidencias.
+- El motor conserva el formulario público, los criterios normalizados y la validación de coincidencias. La captura espera a que termine de descargarse la respuesta GraphQL.
+- Diagnóstico: si hay demora, anota la fase y la observación de la fila; opcionalmente usa Mostrar navegador (diagnóstico).
 
 ## Nómina Transparente APF
 
