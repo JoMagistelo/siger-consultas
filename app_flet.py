@@ -16,7 +16,18 @@ from nomina import Resultado, ejecutar_lote, exportar_nomina, normalizar, prepar
 import dgec_ui as ui
 
 PAGE_SIZE = 80
-FINAL = ("ENCONTRADO", "SIN RESULTADOS", "ERROR")
+FILTERS = (
+    ("Consultas", None),
+    ("Encontrados", ("ENCONTRADO",)),
+    ("Sin resultados", ("SIN RESULTADOS",)),
+    ("Errores / revisar", ("ERROR", "REVISAR")),
+    ("Pendientes", ("PENDIENTE", "CONSULTANDO")),
+)
+
+
+def filtered_indices(records, selected):
+    states = FILTERS[selected][1] if selected is not None else None
+    return [i for i, record in enumerate(records) if states is None or record.estado in states]
 
 
 def prepare_siger(text, tipo, previous):
@@ -54,6 +65,7 @@ class Panel:
         self.records = []
         self.running = False
         self.offset = 0
+        self.active_filter = None
         self.selected = None
         self.started = None
         self.finished = None
@@ -64,7 +76,7 @@ class Panel:
         self.values = [ft.Text("0", size=19, weight=ft.FontWeight.BOLD, color=ui.GREEN_DARK)
                        for _ in range(5)]
         self.values[3].color = ui.DANGER
-        self.input = ft.TextField(multiline=True, min_lines=3, max_lines=4, text_size=11,
+        self.input = ft.TextField(expand=True, multiline=True, min_lines=3, max_lines=4, text_size=11,
                                   hint_text="Pega un nombre o razón social por línea…" if is_siger
                                   else "Pega un nombre por línea…")
         self.import_button = ft.OutlinedButton(content="Importar Archivo", icon=ft.Icons.UPLOAD_FILE,
@@ -76,20 +88,21 @@ class Panel:
         self.next = ft.IconButton(icon=ft.Icons.CHEVRON_RIGHT, on_click=self.next_page, disabled=True)
         self.range = ft.Text("0 consultas", size=10)
         self.body = ft.ListView(expand=True, spacing=1)
-        width = sum(w for _, w in columns)
-        table = ft.Row([ft.Column([ui.table_header(columns), self.body], width=width,
-                                  expand=False, spacing=2)], scroll=ft.ScrollMode.AUTO, expand=True)
-        self.toolbar = ft.Row([self.import_button], spacing=6, wrap=True)
+        table = ft.Column([ui.table_header(columns), self.body], expand=True, spacing=2)
+        self.toolbar = ft.Column([self.import_button], spacing=4, width=255,
+                                 horizontal_alignment=ft.CrossAxisAlignment.START)
+        self.metric_cards = [ui.metric(label, value, partial(self.toggle_filter, i))
+                             for i, ((label, _), value) in enumerate(zip(FILTERS, self.values))]
+        self.filter_text = ft.Text("Todos los registros", size=10, color=ui.GREEN_DARK)
         self.actions = ft.Row([self.start, self.stop, self.export], spacing=6, wrap=True)
         self.title_row = ft.Row([ft.Text(title, size=13, weight=ft.FontWeight.BOLD), ft.Container(expand=True)],
                                 spacing=6)
         self.control = ft.Column([
-            self.title_row, self.toolbar, self.input,
-            ft.Row([ui.metric(label, value) for label, value in zip(
-                ("Consultas", "Encontrados", "Sin resultados", "Errores / revisar", "Pendientes"),
-                self.values)], spacing=6),
+            self.title_row,
+            ft.Row([self.input, self.toolbar], spacing=9, vertical_alignment=ft.CrossAxisAlignment.START),
+            ft.Row(self.metric_cards, spacing=6),
             ft.Row([ft.Text("Resultados disponibles", size=12, weight=ft.FontWeight.BOLD),
-                    ft.Container(expand=True), self.previous, self.range, self.next], spacing=3),
+                    self.filter_text, ft.Container(expand=True), self.previous, self.range, self.next], spacing=3),
             table, ft.Divider(height=7), self.actions,
             ft.Row([ft.Text("⏱", size=12), self.clock, self.status], spacing=6),
             self.progress,
@@ -103,23 +116,44 @@ class Panel:
                   states.count("PENDIENTE") + states.count("CONSULTANDO"))
         for value, count in zip(self.values, counts):
             value.value = str(count)
-        self.offset = min(self.offset, ((n - 1) // PAGE_SIZE) * PAGE_SIZE if n else 0)
-        self.body.controls = [self.make_row(i) for i in range(self.offset, min(n, self.offset + PAGE_SIZE))]
-        self.range.value = f"{self.offset + 1}–{min(n, self.offset + PAGE_SIZE)} de {n}" if n else "0 consultas"
+        for i, card in enumerate(self.metric_cards):
+            ui.select_metric(card, i == self.active_filter)
+        indices = filtered_indices(self.records, self.active_filter)
+        count = len(indices)
+        self.filter_text.value = ("Todos los registros" if self.active_filter is None
+                                  else f"Filtro: {FILTERS[self.active_filter][0]} · pulsa de nuevo para quitar")
+        self.offset = min(self.offset, ((count - 1) // PAGE_SIZE) * PAGE_SIZE if count else 0)
+        self.body.controls = [self.make_row(i) for i in indices[self.offset:self.offset + PAGE_SIZE]]
+        if not count:
+            self.body.controls = [ft.Container(ft.Text("Sin registros para mostrar", size=11,
+                                                       color=ft.Colors.ON_SURFACE_VARIANT),
+                                               padding=14, alignment=ft.Alignment.CENTER)]
+        self.range.value = (f"{self.offset + 1}–{min(count, self.offset + PAGE_SIZE)} de {count}"
+                            if count else "0 registros")
         self.previous.disabled = self.offset == 0
-        self.next.disabled = self.offset + PAGE_SIZE >= n
+        self.next.disabled = self.offset + PAGE_SIZE >= count
         self.export.disabled = not n or self.running
+        self.export.bgcolor = "#E5E5E5" if self.export.disabled else ui.GOLD
+        self.export.color = "#777777" if self.export.disabled else ui.WHITE
         self.progress.value = self.batch_done / self.batch_total if self.batch_total else 0
         self.clock.value = elapsed(self.started, self.finished)
         if update:
             self.page.update()
+
+    async def toggle_filter(self, i, e):
+        self.active_filter = None if self.active_filter == i else i
+        self.offset = 0
+        self.selected = None
+        if hasattr(self, "detail"):
+            self.detail.disabled = True
+        self.refresh()
 
     async def prev_page(self, e):
         self.offset = max(0, self.offset - PAGE_SIZE)
         self.refresh()
 
     async def next_page(self, e):
-        if self.offset + PAGE_SIZE < len(self.records):
+        if self.offset + PAGE_SIZE < len(filtered_indices(self.records, self.active_filter)):
             self.offset += PAGE_SIZE
         self.refresh()
 
@@ -146,6 +180,8 @@ class Panel:
     def set_busy(self, busy):
         self.input.disabled = busy
         self.start.disabled = busy
+        self.start.bgcolor = "#E5E5E5" if busy else ui.GREEN
+        self.start.color = "#777777" if busy else ui.WHITE
         self.stop.disabled = not busy
         self.export.disabled = busy or not self.records
 
@@ -160,21 +196,28 @@ class Panel:
 
 class SigerPanel(Panel):
     columns = [("Entrada / Razón social", 260), ("Nombre(s)", 170), ("Paterno", 130),
-               ("Materno", 130), ("Resultado", 130), ("Núm.", 60)]
+               ("Materno", 130), ("Resultado", 130), ("Núm.", 60), ("Editar", 52)]
 
     def __init__(self, page, worker_class):
         super().__init__(page, "Consulta de personas y sociedades", self.columns, is_siger=True)
         self.avisos, self.comandos = queue.Queue(), queue.Queue()
         self.motor = worker_class(self.avisos, self.comandos)
         self.connected = False
-        self.session = ft.Text("DESCONECTADA", size=10, color=ft.Colors.ON_SURFACE_VARIANT)
+        self.session = ft.Text("DESCONECTADA", size=11, weight=ft.FontWeight.BOLD,
+                               color=ft.Colors.ON_SURFACE_VARIANT)
+        self.session_light = ft.Container(width=13, height=13, bgcolor="#9CA3AF", border_radius=10,
+                                          border=ft.Border.all(2, "#E5E7EB"))
+        self.session_badge = ft.Container(ft.Row([self.session_light, self.session], spacing=6,
+                                                 tight=True), padding=6, border_radius=8, bgcolor=ui.CREAM)
         self.connect = ui.button("Conectar Chrome", self.connect_browser, icon=ft.Icons.LANGUAGE)
-        self.title_row.controls.extend([self.session, self.connect])
-        self.tipo = ft.Dropdown(width=140, value="PERSONA", text_size=11,
+        self.title_row.controls.extend([self.session_badge, self.connect])
+        self.tipo = ft.Dropdown(width=130, height=38, dense=True, value="PERSONA", text_size=11,
                                 options=[ft.DropdownOption(key="PERSONA", text="PERSONA"), ft.DropdownOption(key="EMPRESA", text="EMPRESA")],
                                 on_select=self.change_input)
-        self.toolbar.controls.insert(0, self.tipo)
-        self.toolbar.controls.append(ft.Text("Pulsa una celda de criterio para editarla.", size=10))
+        self.toolbar.width = 205
+        self.toolbar.controls.insert(0, ft.Row([self.tipo], spacing=0))
+        self.toolbar.controls.append(ft.Text("Doble clic: detalles · lápiz: editar", size=9,
+                                              color=ft.Colors.ON_SURFACE_VARIANT))
         self.parallel = ft.OutlinedButton(content="Consultar 2 a la vez (beta)",
                                            on_click=self.start_parallel)
         self.actions.controls.insert(1, self.parallel)
@@ -201,25 +244,54 @@ class SigerPanel(Panel):
     def make_row(self, i):
         r = self.records[i]
         fields = ("original", "nombre", "paterno", "materno")
-        controls = []
-        for field, (_, width) in zip(fields, self.columns):
-            edit = None if self.running or (r.tipo == "EMPRESA" and field != "original") else partial(self.edit, i, field)
-            controls.append(ui.cell(getattr(r, field), width, handler=edit))
+        controls = [ui.cell(getattr(r, field), width)
+                    for field, (_, width) in zip(fields, self.columns)]
         controls += [ui.cell(r.estado, 130, color=ui.status_color(r.estado), tooltip=r.observacion or r.estado),
                      ui.cell(r.registros, 60)]
-        return ft.Container(ft.Row(controls, spacing=0), bgcolor=ui.status_background(r.estado, i), border_radius=3)
+        controls.append(ft.Container(ft.IconButton(icon=ft.Icons.EDIT_OUTLINED, icon_size=15,
+                                                   tooltip="Editar criterios", disabled=self.running,
+                                                   on_click=partial(self.edit, i)),
+                                     expand=52, alignment=ft.Alignment.CENTER))
+        row = ft.Container(ft.Row(controls, spacing=0), bgcolor=ui.status_background(r.estado, i), border_radius=3)
+        return ft.GestureDetector(content=row, on_double_tap=partial(self.details, i))
 
-    async def edit(self, i, field, e):
+    async def details(self, i, e):
+        if not 0 <= i < len(self.records):
+            return
+        r = self.records[i]
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Detalles del registro", size=15, weight=ft.FontWeight.BOLD),
+            content=ft.Column([
+                ft.Text(r.original, size=12, weight=ft.FontWeight.BOLD, selectable=True),
+                ft.Text(f"Resultado: {r.estado} · Registros: {r.registros if r.registros is not None else '—'}", size=11),
+                ft.Divider(),
+                ft.Container(ft.Text("La extracción de fichas detalladas del Registro Público de Comercio "
+                                     "se incorporará en una siguiente versión.", size=11,
+                                     color=ft.Colors.ON_SURFACE_VARIANT), bgcolor=ui.CREAM, padding=12, border_radius=6),
+            ], tight=True, width=520),
+            actions=[ui.button("Cerrar", lambda e: self.page.pop_dialog())]))
+
+    async def edit(self, i, e):
         if self.running or not 0 <= i < len(self.records):
             return
         record = self.records[i]
-        text = ft.TextField(value=getattr(record, field), autofocus=True, text_size=12)
+        fields = [("original", "Entrada / razón social")]
+        if record.tipo == "PERSONA":
+            fields += [("nombre", "Nombre(s)"), ("paterno", "Apellido paterno"), ("materno", "Apellido materno")]
+        selector = ft.Dropdown(value="original", label="Campo", text_size=11,
+                               options=[ft.DropdownOption(key=k, text=label) for k, label in fields])
+        text = ft.TextField(value=record.original, autofocus=True, text_size=12, label="Valor")
+        async def change_field(e):
+            text.value = getattr(record, selector.value)
+            text.error_text = None
+            self.page.update()
+        selector.on_select = change_field
         async def save(e):
             if self.running or i >= len(self.records) or self.records[i] is not record:
                 self.page.pop_dialog()
                 return
             try:
-                aplicar_edicion(record, field, text.value or "")
+                aplicar_edicion(record, selector.value, text.value or "")
             except ValueError as exc:
                 text.error_text = str(exc)
                 self.page.update()
@@ -229,7 +301,7 @@ class SigerPanel(Panel):
         text.on_submit = save
         self.page.show_dialog(ft.AlertDialog(
             modal=True, title=ft.Text("Editar criterio de búsqueda", size=14),
-            content=ft.Column([ft.Text(field.capitalize(), size=10), text], tight=True, width=400),
+            content=ft.Column([selector, text], tight=True, width=400),
             actions=[ft.TextButton(content="Cancelar", on_click=lambda e: self.page.pop_dialog()),
                      ui.button("Guardar", save)]))
 
@@ -238,6 +310,8 @@ class SigerPanel(Panel):
         self.tipo.disabled = busy
         self.parallel.disabled = busy
         self.connect.disabled = busy
+        self.connect.bgcolor = "#E5E5E5" if busy else ui.GREEN
+        self.connect.color = "#777777" if busy else ui.WHITE
 
     async def start_serial(self, e):
         self.start_batch("consultar")
@@ -293,8 +367,11 @@ class SigerPanel(Panel):
             if kind == "estado":
                 value = data["valor"]
                 self.connected = value in ("ACTIVA", "CONSULTANDO")
-                self.session.value = "● CONECTADA" if self.connected else value
+                self.session.value = "CONECTADA" if self.connected else value
                 self.session.color = ui.GREEN if self.connected else ui.GOLD if value == "ESPERANDO" else ft.Colors.ON_SURFACE_VARIANT
+                self.session_light.bgcolor = "#22C55E" if self.connected else "#F59E0B" if value == "ESPERANDO" else "#9CA3AF"
+                self.session_light.border = ft.Border.all(2, "#A7F3D0" if self.connected else "#E5E7EB")
+                self.session_badge.bgcolor = "#DCFCE7" if self.connected else ui.GOLD_LIGHT if value == "ESPERANDO" else ui.CREAM
             elif kind in ("log", "error"):
                 self.status.value = data["texto"]
                 if kind == "error":
@@ -372,10 +449,18 @@ class NominaPanel(Panel):
         r = self.records[i]
         cells = [ui.cell(r.consulta, 300), ui.cell(r.estado, 150, color=ui.status_color(r.estado)),
                  ui.cell(r.total, 65), ui.cell(r.observacion, 365)]
-        return ft.Container(ft.Row(cells, spacing=0), border_radius=3,
-                            bgcolor=ui.status_background(r.estado, i),
-                            border=ft.Border.all(1, ui.GREEN) if i == self.selected else None,
-                            on_click=partial(self.select, i))
+        row = ft.Container(ft.Row(cells, spacing=0), border_radius=3,
+                           bgcolor=ui.status_background(r.estado, i),
+                           border=ft.Border.all(1, ui.GREEN) if i == self.selected else None)
+        return ft.GestureDetector(content=row, on_tap=partial(self.select, i),
+                                  on_double_tap=partial(self.open_details, i))
+
+    async def open_details(self, i, e):
+        if 0 <= i < len(self.records):
+            self.selected = i
+            self.detail.disabled = not self.records[i].detalles
+            self.refresh()
+            await self.details(e)
 
     async def select(self, i, e):
         if 0 <= i < len(self.records):
@@ -426,6 +511,7 @@ class NominaPanel(Panel):
             return
         r = self.records[self.selected]
         if not r.detalles:
+            ui.notice(self.page, "Detalles del registro", f"{r.consulta}\nResultado: {r.estado}\nNo hay coincidencias detalladas disponibles.")
             return
         def money(v):
             return "" if v is None else f"${v:,.2f}"
@@ -503,7 +589,7 @@ def build_workspace(page, worker_class):
         page.update()
 
     tabs = ft.Tabs(length=3, selected_index=0, on_change=change_tab,
-                   content=ft.TabBar(tabs=[ft.Tab(label=t, height=32) for t in ("SIGER 2.0", "Nómina APF", "PNT")],
+                   content=ft.TabBar(tabs=[ft.Tab(label=t, height=32) for t in ("Registro Público de Comercio", "Nómina APF", "PNT")],
                                      label_text_style=ft.TextStyle(size=11, weight=ft.FontWeight.W_600),
                                      unselected_label_text_style=ft.TextStyle(size=11),
                                      indicator_color=ui.GREEN, label_color=ui.GREEN))
@@ -516,10 +602,12 @@ def main(page, worker_class):
     closing = False
 
     async def help_dialog(e):
-        ui.notice(page, "Ayuda · SIGER Consultas",
-                  "Conecta Chrome e inicia sesión manualmente para SIGER. Nómina APF funciona de forma independiente. "
-                  "Puedes editar los criterios antes de consultar. Los resultados por nombre son preliminares; "
-                  "no confirman identidad. Importar Archivo queda reservado para Estado de Cuenta Engine.")
+        ui.notice(page, f"Ayuda · {ui.APP_TITLE}",
+                  "SIGER 2.0 es el Sistema Integral de Gestión Registral, mediante el cual se consulta el Registro Público de Comercio. "
+                  "Esta herramienta facilita la consulta por persona o razón social y la exportación de resultados. "
+                  "Conecta Chrome e inicia sesión manualmente. Nómina APF funciona de forma independiente. "
+                  "Pulsa las tarjetas para filtrar, el lápiz para editar y haz doble clic para ver detalles. "
+                  "Las coincidencias por nombre no confirman identidad. Importar Archivo queda reservado para Estado de Cuenta Engine.")
 
     async def close():
         nonlocal closing
@@ -560,7 +648,7 @@ def main(page, worker_class):
             await asyncio.sleep(0.15)
 
     page.window.on_event = close_window
-    page.add(ft.Column([*ui.header("SIGER Consultas", help_dialog), workspace], spacing=3, expand=True))
+    page.add(ft.Column([*ui.header(ui.APP_TITLE, help_dialog), workspace], spacing=3, expand=True))
     siger.refresh(update=False)
     nomina.refresh(update=False)
     page.update()
