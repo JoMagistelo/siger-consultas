@@ -105,5 +105,66 @@ class NominaTests(unittest.TestCase):
                 wb.close()
 
 
+    def test_formulario_directo_no_espera_avisos_ausentes(self):
+        contexto = MagicMock()
+        pagina = contexto.new_page.return_value
+        continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
+        continuar.is_visible.return_value = aceptar.is_visible.return_value = False
+        campo.is_visible.return_value = campo.is_editable.return_value = True
+        pagina.locator.side_effect = lambda selector: {
+            "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
+        }[selector]
+        continuar.filter.return_value = continuar
+        aceptar.filter.return_value = aceptar
+        fases = []
+        with patch("nomina.clic_opcional") as clic:
+            self.assertIs(abrir_pagina(contexto, fases.append), pagina)
+            clic.assert_not_called()
+        pagina.wait_for_timeout.assert_not_called()
+        self.assertLessEqual(pagina.goto.call_args.kwargs["timeout"], NAVEGACION_TIMEOUT_MS)
+        self.assertEqual(fases[-1], "Formulario de Nómina listo.")
+
+    def test_avisos_visibles_se_cierran_antes_del_formulario(self):
+        contexto = MagicMock()
+        pagina = contexto.new_page.return_value
+        continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
+        continuar.filter.return_value = continuar
+        aceptar.filter.return_value = aceptar
+        continuar.is_visible.side_effect = [True, False, False]
+        aceptar.is_visible.side_effect = [True, False]
+        campo.is_visible.return_value = campo.is_editable.return_value = True
+        pagina.locator.side_effect = lambda selector: {
+            "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
+        }[selector]
+        with patch("nomina.clic_opcional", return_value=True) as clic:
+            self.assertIs(abrir_pagina(contexto), pagina)
+            self.assertEqual([c.args[0] for c in clic.call_args_list], [continuar, aceptar])
+            self.assertTrue(all(0 < c.args[1] <= 1000 for c in clic.call_args_list))
+
+    def test_fallo_de_carga_no_repite_arranque_por_cada_nombre(self):
+        from playwright.sync_api import TimeoutError
+        avisos = queue.Queue()
+        with patch("playwright.sync_api.sync_playwright") as pw, \
+             patch("nomina.abrir_pagina", side_effect=TimeoutError("Portal no disponible")) as abrir:
+            ejecutar_lote([(0, "PERSONA UNO"), (1, "PERSONA DOS")], threading.Event(), avisos)
+        mensajes = list(avisos.queue)
+        filas = [dato for clase, dato in mensajes if clase == "fila"]
+        self.assertEqual(abrir.call_count, 1)
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0][0], 0)
+        self.assertEqual(filas[0][1].estado, "ERROR")
+        self.assertIsNone(filas[0][1].total)
+        self.assertIn(("fin", None), mensajes)
+        self.assertTrue(any(clase == "fase" for clase, _ in mensajes))
+
+    def test_respuesta_incompleta_o_timeout_no_es_cero(self):
+        from playwright.sync_api import TimeoutError
+        pagina = MagicMock()
+        pagina.expect_event.side_effect = TimeoutError("Sin cuerpo completo")
+        with patch("nomina.clic_opcional"):
+            with self.assertRaises(TimeoutError):
+                consultar(pagina, "PERSONA UNO")
+
+
 if __name__ == "__main__":
     unittest.main()
