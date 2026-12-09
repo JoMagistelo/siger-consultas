@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import math
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -64,7 +65,27 @@ def analizar_respuesta(datos):
     return total, detalles
 
 
+# Un presupuesto de carga compartido evita sumar esperas independientes.
+CARGA_TIMEOUT_MS = 45000
+NAVEGACION_TIMEOUT_MS = 30000
+RESPUESTA_TIMEOUT_MS = 30000
+ACCION_TIMEOUT_MS = 8000
+NAVEGADOR_TIMEOUT_MS = 15000
+
+
+def es_solicitud(request, nombre):
+    try:
+        datos = request.post_data_json
+        return (request.url.rstrip("/") == API.rstrip("/")
+                and request.method == "POST"
+                and datos.get("operationName") == "consultaNombre"
+                and datos.get("variables", {}).get("nombre") == nombre)
+    except Exception:
+        return False
+
+
 def es_respuesta(response, nombre):
+    # Compatibilidad con el contrato original de correlación.
     try:
         datos = response.request.post_data_json
         return (response.url.rstrip("/") == API.rstrip("/")
@@ -75,64 +96,116 @@ def es_respuesta(response, nombre):
         return False
 
 
-def clic_opcional(locator, timeout=1500):
+def clic_opcional(locator, timeout=800):
     from playwright.sync_api import TimeoutError
     try:
-        locator.wait_for(state="visible", timeout=timeout)
         locator.click(timeout=timeout)
         return True
     except TimeoutError:
         return False
 
 
-def abrir_pagina(contexto):
+def abrir_pagina(contexto, fase=lambda texto: None):
+    """Espera el formulario utilizable; procesa avisos solo cuando aparecen."""
+    from playwright.sync_api import TimeoutError
+    limite = time.monotonic() + CARGA_TIMEOUT_MS / 1000
+
+    def restante():
+        return max(0, int((limite - time.monotonic()) * 1000))
+
     pagina = contexto.new_page()
     try:
-        pagina.goto(URL, wait_until="domcontentloaded", timeout=60000)
-        clic_opcional(pagina.locator("a.fadeIn2").filter(has_text="Continuar al sitio"), 15000)
-        clic_opcional(pagina.locator("#modal-apf a.modal-close").filter(has_text="Aceptar"), 15000)
-        pagina.locator("#apfName").wait_for(state="visible", timeout=60000)
-        return pagina
+        fase("Cargando portal de Nómina APF…")
+        pagina.goto(URL, wait_until="domcontentloaded",
+                    timeout=max(1, min(NAVEGACION_TIMEOUT_MS, restante())))
+        continuar = pagina.locator("a.fadeIn2").filter(has_text="Continuar al sitio")
+        aceptar = pagina.locator("#modal-apf a.modal-close").filter(has_text="Aceptar")
+        campo = pagina.locator("#apfName")
+        fase("Esperando formulario de búsqueda…")
+        while restante() > 0:
+            # Una página puede cargar directamente el formulario, sin ambos avisos.
+            # Revisar overlays primero, aunque el campo exista debajo de ellos.
+            if continuar.is_visible():
+                fase("Abriendo el sitio de Nómina…")
+                clic_opcional(continuar, min(1000, restante()))
+            elif aceptar.is_visible():
+                fase("Cerrando aviso de Nómina…")
+                clic_opcional(aceptar, min(1000, restante()))
+            elif campo.is_visible():
+                try:
+                    # trial espera que sea accionable sin modificar el formulario.
+                    campo.click(trial=True, timeout=max(1, min(400, restante())))
+                    if campo.is_editable():
+                        fase("Formulario de Nómina listo.")
+                        return pagina
+                except TimeoutError:
+                    pass
+            if restante() > 0:
+                pagina.wait_for_timeout(min(200, restante()))
+        raise TimeoutError("El formulario de Nómina APF no estuvo disponible en 45 segundos.")
     except Exception:
-        pagina.close()
+        try:
+            pagina.close()
+        except Exception:
+            pass
         raise
 
 
-def consultar(pagina, nombre):
-    # Garantiza el criterio normalizado incluso si se invoca fuera de la interfaz.
+def consultar(pagina, nombre, fase=lambda texto: None):
+    # Conserva exactamente la normalización y el formulario público.
     nombre = normalizar(nombre)
     if len(nombre.split()) < 2:
         raise ValueError("Ingresa al menos dos palabras.")
+    fase("Introduciendo criterio en el formulario…")
     campo = pagina.locator("#apfName")
-    campo.fill(nombre, timeout=15000)
+    campo.fill(nombre, timeout=ACCION_TIMEOUT_MS)
     buscar = pagina.locator("a.btn.btn-custom:visible").filter(has_text="Buscar")
-    with pagina.expect_response(lambda r: es_respuesta(r, nombre), timeout=30000) as evento:
-        buscar.click(timeout=15000)
-    respuesta = evento.value
+    fase("Esperando respuesta del servicio de Nómina (máx. 30 s)…")
+    # requestfinished, a diferencia de response, confirma que llegó el cuerpo.
+    # Mantener el mismo endpoint, operación GraphQL y nombre exacto.
+    with pagina.expect_event("requestfinished", predicate=lambda r: es_solicitud(r, nombre),
+                             timeout=RESPUESTA_TIMEOUT_MS) as evento:
+        buscar.click(timeout=ACCION_TIMEOUT_MS)
+    respuesta = evento.value.response()
+    if respuesta is None or not es_respuesta(respuesta, nombre):
+        raise ValueError("No se recibió una respuesta de Nómina correlacionada con el criterio.")
     if respuesta.status != 200:
         raise ValueError(f"HTTP {respuesta.status}")
+    fase("Validando respuesta y coincidencias…")
     total, detalles = analizar_respuesta(respuesta.json())
-    pagina.wait_for_timeout(1500)
+    # El aviso es opcional: no penalizar cada búsqueda con una pausa fija.
     clic_opcional(pagina.locator(".swal2-confirm:visible"))
     return total, detalles
 
 
 def ejecutar_lote(nombres, cancelar, avisos, visible=False):
-    """Se ejecuta exclusivamente en el hilo de Nómina; Tk recibe mensajes por cola."""
+    """Motor compartido por Flet y Tkinter; navegador independiente y eventos por cola."""
     from playwright.sync_api import sync_playwright
+
+    etapa = "Inicializando Playwright"
+    def fase(texto):
+        nonlocal etapa
+        etapa = texto
+        avisos.put(("fase", texto))
+
     try:
         with sync_playwright() as pw:
             canales = (None, "chrome", "msedge") if getattr(sys, "frozen", False) else ("chrome", "msedge", None)
             browser = None
             for canal in canales:
+                if cancelar.is_set():
+                    return
+                fase(f"Abriendo {canal or 'Chromium'}…")
                 try:
-                    browser = pw.chromium.launch(channel=canal, headless=not visible)
+                    browser = pw.chromium.launch(channel=canal, headless=not visible,
+                                                 timeout=NAVEGADOR_TIMEOUT_MS)
                     break
                 except Exception:
                     continue
             if browser is None:
                 raise RuntimeError("No se pudo abrir Chrome, Edge o Chromium integrado.")
             try:
+                fase("Preparando contexto de navegación…")
                 contexto = browser.new_context(locale="es-MX", viewport={"width": 1300, "height": 850})
                 pagina = None
                 try:
@@ -142,16 +215,25 @@ def ejecutar_lote(nombres, cancelar, avisos, visible=False):
                         nombre = normalizar(nombre)
                         avisos.put(("trabajando", indice))
                         resultado = Resultado(nombre, fecha=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                        fallo_carga = False
                         try:
                             if len(nombre.split()) < 2:
+                                fase("Validando criterio de búsqueda…")
                                 raise ValueError("Ingresa al menos dos palabras.")
                             if pagina is None:
-                                pagina = abrir_pagina(contexto)
-                            resultado.total, resultado.detalles = consultar(pagina, nombre)
+                                try:
+                                    pagina = abrir_pagina(contexto, fase)
+                                except Exception:
+                                    fallo_carga = True
+                                    raise
+                            if cancelar.is_set():
+                                # La consulta aún no fue enviada; conservar el pendiente.
+                                break
+                            resultado.total, resultado.detalles = consultar(pagina, nombre, fase)
                             resultado.estado = "ENCONTRADO" if resultado.total else "SIN RESULTADOS"
                         except Exception as exc:
                             resultado.estado = "ERROR"
-                            resultado.observacion = str(exc).splitlines()[0][:300]
+                            resultado.observacion = f"{etapa}: {str(exc).splitlines()[0]}"[:300]
                             if pagina is not None:
                                 try:
                                     pagina.close()
@@ -159,6 +241,10 @@ def ejecutar_lote(nombres, cancelar, avisos, visible=False):
                                     pass
                                 pagina = None
                         avisos.put(("fila", (indice, resultado)))
+                        if fallo_carga:
+                            # No repetir el mismo arranque fallido por cada nombre.
+                            avisos.put(("error", "No se pudo preparar el portal. Las consultas restantes quedan pendientes."))
+                            break
                         if cancelar.wait(0.8):
                             break
                 finally:
@@ -166,7 +252,7 @@ def ejecutar_lote(nombres, cancelar, avisos, visible=False):
             finally:
                 browser.close()
     except Exception as exc:
-        avisos.put(("error", str(exc).splitlines()[0][:300]))
+        avisos.put(("error", f"{etapa}: {str(exc).splitlines()[0]}"[:300]))
     finally:
         avisos.put(("fin", None))
 
