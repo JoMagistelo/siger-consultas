@@ -12,11 +12,12 @@ CREAM = "#F7F4EE"
 ROW_ALT = "#FAFAF8"
 DANGER = "#A63D40"
 WHITE = "#FFFFFF"
-VERSION = "0.5.0"
+VERSION = "1.0.0"
+APP_TITLE = "Sistema de Consultas de Información"
 
 
 def configure(page):
-    page.title = "SIGER Consultas"
+    page.title = APP_TITLE
     page.window.width = 1180
     page.window.height = 660
     page.window.min_width = 920
@@ -68,11 +69,18 @@ def button(text, handler=None, *, icon=None, gold=False, disabled=False):
                            disabled=disabled, bgcolor=GOLD if gold else GREEN, color=WHITE)
 
 
-def metric(label, value):
+def metric(label, value, handler):
     return ft.Container(ft.Column([
         ft.Text(label, size=9, color=GREEN_DARK),
         value,
-    ], spacing=2), bgcolor=CREAM, border_radius=7, padding=8, expand=True)
+    ], spacing=2), bgcolor=CREAM, border_radius=7, padding=8, expand=True,
+        border=ft.Border.all(2, CREAM), on_click=handler,
+        tooltip=f"Filtrar: {label}. Pulsa de nuevo para quitar el filtro.")
+
+
+def select_metric(card, active):
+    card.bgcolor = GREEN_LIGHT if active else CREAM
+    card.border = ft.Border.all(2, GREEN if active else CREAM)
 
 
 def status_color(status):
@@ -88,7 +96,7 @@ def status_background(status, index):
 def table_header(columns):
     return ft.Container(ft.Row([
         ft.Container(ft.Text(label, size=10, color=WHITE, weight=ft.FontWeight.W_600),
-                     width=width, padding=5)
+                     expand=width, padding=5)
         for label, width in columns
     ], spacing=0), bgcolor=GREEN, border_radius=4)
 
@@ -97,7 +105,7 @@ def cell(value, width, *, color=None, handler=None, tooltip=None):
     value = "" if value is None else str(value)
     return ft.Container(ft.Text(value, size=10, color=color, max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS),
-                        width=width, padding=5, on_click=handler, tooltip=tooltip or value or None)
+                        expand=width, padding=5, on_click=handler, tooltip=tooltip or value or None)
 
 
 def notice(page, title, message, confirm=None):
