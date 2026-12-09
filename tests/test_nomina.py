@@ -1,3 +1,5 @@
+import queue
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +8,8 @@ from unittest.mock import MagicMock, patch
 from openpyxl import load_workbook
 from core import preparar
 from nomina import (Resultado, analizar_respuesta, preparar_nombres, es_respuesta,
-                    exportar_nomina, normalizar, consultar, API)
+                    exportar_nomina, normalizar, consultar, API, abrir_pagina, ejecutar_lote,
+                    ACCION_TIMEOUT_MS, RESPUESTA_TIMEOUT_MS, NAVEGACION_TIMEOUT_MS)
 
 
 def respuesta(filas, total=None):
@@ -48,20 +51,29 @@ class NominaTests(unittest.TestCase):
 
     def test_consultar_envia_sin_acentos_y_conserva_respuesta(self):
         pagina = MagicMock()
-        evento = pagina.expect_response.return_value.__enter__.return_value
-        evento.value.status = 200
+        evento = pagina.expect_event.return_value.__enter__.return_value
+        req = evento.value
+        req.url = API
+        req.method = "POST"
+        req.post_data_json = {"operationName": "consultaNombre", "variables": {"nombre": "JOSE PEREZ"}}
+        res = req.response.return_value
+        res.url, res.request, res.status = API, req, 200
         dato = fila()
         dato["nombre"] = "JOSÉ PÉREZ"
         dato["institution"] = "INSTITUCIÓN FICTICIA"
-        evento.value.json.return_value = respuesta([dato])
+        res.json.return_value = respuesta([dato])
         with patch("nomina.clic_opcional"):
             total, detalles = consultar(pagina, " José  Pérez ")
         pagina.locator.assert_any_call("#apfName")
-        pagina.locator.return_value.fill.assert_called_once_with("JOSE PEREZ", timeout=15000)
-        filtro = pagina.expect_response.call_args.args[0]
+        pagina.locator.return_value.fill.assert_called_once_with("JOSE PEREZ", timeout=ACCION_TIMEOUT_MS)
+        self.assertEqual(pagina.expect_event.call_args.args[0], "requestfinished")
+        self.assertEqual(pagina.expect_event.call_args.kwargs["timeout"], RESPUESTA_TIMEOUT_MS)
+        filtro = pagina.expect_event.call_args.kwargs["predicate"]
         r = SimpleNamespace(url=API, request=SimpleNamespace(method="POST",
             post_data_json={"operationName": "consultaNombre", "variables": {"nombre": "JOSE PEREZ"}}))
-        self.assertTrue(filtro(r))
+        self.assertTrue(filtro(req))
+        self.assertFalse(filtro(r.request))
+        pagina.wait_for_timeout.assert_not_called()
         self.assertEqual(total, 1)
         self.assertEqual(detalles[0]["nombre"], "JOSÉ PÉREZ")
         self.assertEqual(detalles[0]["institution"], "INSTITUCIÓN FICTICIA")
