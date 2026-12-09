@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
+from copy import deepcopy
 from pathlib import Path
 import queue
 import threading
@@ -59,7 +60,7 @@ class Panel:
         self.batch_total = self.batch_done = 0
         self.status = ft.Text("Listo.", size=10, color=ft.Colors.ON_SURFACE_VARIANT, expand=True)
         self.clock = ft.Text("00:00", size=11, weight=ft.FontWeight.BOLD)
-        self.progress = ft.ProgressBar(value=0, color=ui.GREEN, bgcolor=ui.GREEN_LIGHT, height=5)
+        self.progress = ft.ProgressBar(value=0, color=ui.GREEN, bgcolor=ui.GREEN_LIGHT, bar_height=5)
         self.values = [ft.Text("0", size=19, weight=ft.FontWeight.BOLD, color=ui.GREEN_DARK)
                        for _ in range(5)]
         self.values[3].color = ui.DANGER
@@ -125,6 +126,7 @@ class Panel:
     def begin(self, count):
         self.running = True
         self.batch_total, self.batch_done = count, 0
+        self.last_error = None
         self.started, self.finished = time.monotonic(), None
         self.set_busy(True)
 
@@ -137,6 +139,8 @@ class Panel:
         self.set_busy(False)
         self.status.value = (f"Finalizado · {self.batch_done} de {self.batch_total} consultas · "
                              f"{sum(r.estado == 'ERROR' for r in self.records)} errores.")
+        if self.last_error:
+            self.status.value += " · " + self.last_error
         self.refresh(update=False)
 
     def set_busy(self, busy):
@@ -167,7 +171,7 @@ class SigerPanel(Panel):
         self.connect = ui.button("Conectar Chrome", self.connect_browser, icon=ft.Icons.LANGUAGE)
         self.title_row.controls.extend([self.session, self.connect])
         self.tipo = ft.Dropdown(width=140, value="PERSONA", text_size=11,
-                                options=[ft.dropdown.Option("PERSONA"), ft.dropdown.Option("EMPRESA")],
+                                options=[ft.DropdownOption(key="PERSONA", text="PERSONA"), ft.DropdownOption(key="EMPRESA", text="EMPRESA")],
                                 on_select=self.change_input)
         self.toolbar.controls.insert(0, self.tipo)
         self.toolbar.controls.append(ft.Text("Pulsa una celda de criterio para editarla.", size=10))
@@ -268,7 +272,7 @@ class SigerPanel(Panel):
     async def save(self, e):
         if self.running or not self.records:
             return
-        snapshot = list(self.records)
+        snapshot = deepcopy(self.records)
         try:
             path = await self.save_path("resultados_siger.xlsx")
             if path:
@@ -293,6 +297,8 @@ class SigerPanel(Panel):
                 self.session.color = ui.GREEN if self.connected else ui.GOLD if value == "ESPERANDO" else ft.Colors.ON_SURFACE_VARIANT
             elif kind in ("log", "error"):
                 self.status.value = data["texto"]
+                if kind == "error":
+                    self.last_error = data["texto"]
             elif kind in ("trabajando", "fila"):
                 i = data["indice"]
                 if not 0 <= i < len(self.records):
@@ -443,8 +449,8 @@ class NominaPanel(Panel):
         if self.include.value and self.siger.running:
             ui.notice(self.page, "Exportación", "Espera a que finalice SIGER o desmarca Incluir hoja SIGER.")
             return
-        records = list(self.records)
-        siger_records = list(self.siger.records) if self.include.value else None
+        records = deepcopy(self.records)
+        siger_records = deepcopy(self.siger.records) if self.include.value else None
         try:
             path = await self.save_path("resultados_nomina.xlsx")
             if path:
@@ -472,6 +478,7 @@ class NominaPanel(Panel):
                 self.status.value = f"{r.consulta}: {r.estado}"
             elif kind == "error":
                 self.status.value = str(data)
+                self.last_error = str(data)
             elif kind == "fin":
                 self.finish()
         if dirty:
