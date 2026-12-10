@@ -10,8 +10,10 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 URL = "https://nominatransparente.rhnet.gob.mx/nomina-APF"
+PORTAL_HOME = "https://nominatransparente.rhnet.gob.mx/"
 API = "https://services.buengobierno.gob.mx/nomina/consultas/"
 
 
@@ -67,7 +69,8 @@ def analizar_respuesta(datos):
 
 # Un presupuesto de carga compartido evita sumar esperas independientes.
 CARGA_TIMEOUT_MS = 45000
-NAVEGACION_TIMEOUT_MS = 30000
+NAVEGACION_TIMEOUT_MS = 20000
+RUTA_DIRECTA_TIMEOUT_MS = 25000
 RESPUESTA_TIMEOUT_MS = 30000
 ACCION_TIMEOUT_MS = 8000
 NAVEGADOR_TIMEOUT_MS = 15000
@@ -105,44 +108,100 @@ def clic_opcional(locator, timeout=800):
         return False
 
 
-def abrir_pagina(contexto, fase=lambda texto: None):
-    """Espera el formulario utilizable; procesa avisos solo cuando aparecen."""
+def campo_busqueda(pagina):
+    """Preferir el identificador validado; alternativa por nombre accesible explícito."""
+    campo = pagina.locator("#apfName")
+    if campo.is_visible():
+        return campo
+    # No elegir un input genérico ni enviar el nombre a un campo ambiguo.
+    alternativas = (
+        pagina.get_by_role("textbox", name="Nombre del Servidor Público", exact=True),
+        pagina.get_by_placeholder("Nombre del Servidor Público", exact=True),
+    )
+    for candidato in alternativas:
+        if candidato.count() == 1 and candidato.is_visible():
+            return candidato
+    return None
+
+
+def ubicacion_segura(pagina):
+    """Diagnóstico sin query strings, fragmentos, HTML, cookies ni nombres."""
+    try:
+        url = urlsplit(pagina.url)
+        return f"{url.scheme}://{url.hostname or '?'}{url.path}" if url.hostname else url.scheme or "desconocida"
+    except (TypeError, ValueError):
+        return "desconocida"
+
+
+def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
+    """Ruta conocida primero; alternativa por el inicio oficial si no aparece el formulario."""
     from playwright.sync_api import TimeoutError
     limite = time.monotonic() + CARGA_TIMEOUT_MS / 1000
+    directo = min(limite, time.monotonic() + RUTA_DIRECTA_TIMEOUT_MS / 1000)
 
-    def restante():
-        return max(0, int((limite - time.monotonic()) * 1000))
+    def restante(hasta):
+        return max(0, int((hasta - time.monotonic()) * 1000))
+
+    def detenido():
+        return cancelar is not None and cancelar.is_set()
 
     pagina = contexto.new_page()
+    ultimo_http = None
     try:
-        fase("Cargando portal de Nómina APF…")
-        pagina.goto(URL, wait_until="domcontentloaded",
-                    timeout=max(1, min(NAVEGACION_TIMEOUT_MS, restante())))
-        continuar = pagina.locator("a.fadeIn2").filter(has_text="Continuar al sitio")
-        aceptar = pagina.locator("#modal-apf a.modal-close").filter(has_text="Aceptar")
-        campo = pagina.locator("#apfName")
-        fase("Esperando formulario de búsqueda…")
-        while restante() > 0:
-            # Una página puede cargar directamente el formulario, sin ambos avisos.
-            # Revisar overlays primero, aunque el campo exista debajo de ellos.
-            if continuar.is_visible():
-                fase("Abriendo el sitio de Nómina…")
-                clic_opcional(continuar, max(1, min(1000, restante())))
-            elif aceptar.is_visible():
-                fase("Cerrando aviso de Nómina…")
-                clic_opcional(aceptar, max(1, min(1000, restante())))
-            elif campo.is_visible():
+        for ruta, hasta in ((URL, directo), (PORTAL_HOME, limite)):
+            if detenido():
+                raise InterruptedError("Carga cancelada antes de enviar una consulta.")
+            if restante(hasta) <= 0:
+                continue
+            fase("Cargando portal de Nómina APF…" if ruta == URL else
+                 "Probando entrada por la página inicial de Nómina…")
+            try:
+                # commit permite detectar el formulario sin esperar recursos de terceros.
+                respuesta = pagina.goto(ruta, wait_until="commit",
+                                        timeout=max(1, min(NAVEGACION_TIMEOUT_MS, restante(hasta))))
+                ultimo_http = respuesta.status if respuesta else None
+                if ultimo_http is not None and ultimo_http >= 400:
+                    fase(f"El portal respondió HTTP {ultimo_http}.")
+                    continue
+            except TimeoutError:
+                fase("La navegación no respondió a tiempo.")
+                continue
+            continuar = pagina.locator("a.fadeIn2").filter(has_text="Continuar al sitio")
+            aceptar = pagina.locator("#modal-apf a.modal-close").filter(has_text="Aceptar")
+            enlace_apf = pagina.get_by_role("link", name="Nómina APF", exact=True)
+            enlace_pulsado = False
+            fase("Esperando formulario de búsqueda…")
+            while restante(hasta) > 0:
+                if detenido():
+                    raise InterruptedError("Carga cancelada antes de enviar una consulta.")
+                # Nunca entrar criterios en un dominio distinto al portal autorizado.
+                if urlsplit(pagina.url).hostname != urlsplit(URL).hostname:
+                    fase("El portal redirigió fuera del dominio esperado.")
+                    break
                 try:
-                    # trial espera que sea accionable sin modificar el formulario.
-                    campo.click(trial=True, timeout=max(1, min(400, restante())))
-                    if campo.is_editable():
-                        fase("Formulario de Nómina listo.")
-                        return pagina
+                    if continuar.is_visible():
+                        fase("Abriendo el sitio de Nómina…")
+                        clic_opcional(continuar, max(1, min(1000, restante(hasta))))
+                    elif aceptar.is_visible():
+                        fase("Cerrando aviso de Nómina…")
+                        clic_opcional(aceptar, max(1, min(1000, restante(hasta))))
+                    else:
+                        campo = campo_busqueda(pagina)
+                        if campo is not None:
+                            campo.click(trial=True, timeout=max(1, min(400, restante(hasta))))
+                            if campo.is_editable(timeout=max(1, min(400, restante(hasta)))):
+                                fase("Formulario de Nómina listo.")
+                                return pagina
+                        elif not enlace_pulsado and enlace_apf.count() == 1 and enlace_apf.is_visible():
+                            fase("Entrando a Nómina APF desde su navegación…")
+                            enlace_pulsado = clic_opcional(enlace_apf, max(1, min(1000, restante(hasta))))
                 except TimeoutError:
                     pass
-            if restante() > 0:
-                pagina.wait_for_timeout(min(200, restante()))
-        raise TimeoutError("El formulario de Nómina APF no estuvo disponible en 45 segundos.")
+                if restante(hasta) > 0:
+                    pagina.wait_for_timeout(max(1, min(200, restante(hasta))))
+        raise TimeoutError("Formulario de Nómina APF no disponible. "
+                           f"Última navegación: HTTP {ultimo_http or 'sin respuesta'}; "
+                           f"ubicación: {ubicacion_segura(pagina)}.")
     except Exception:
         try:
             pagina.close()
@@ -160,9 +219,17 @@ def consultar(pagina, nombre, fase=lambda texto: None):
     aviso = pagina.locator(".swal2-confirm:visible")
     if aviso.is_visible():
         clic_opcional(aviso)
-    campo = pagina.locator("#apfName")
+    if urlsplit(pagina.url).hostname != urlsplit(URL).hostname:
+        raise ValueError("El formulario está fuera del dominio esperado.")
+    campo = campo_busqueda(pagina)
+    if campo is None:
+        raise ValueError("El formulario de búsqueda ya no está disponible.")
     campo.fill(nombre, timeout=ACCION_TIMEOUT_MS)
     buscar = pagina.locator("a.btn.btn-custom:visible").filter(has_text="Buscar")
+    if buscar.count() == 0:
+        buscar = pagina.get_by_role("button", name="Buscar", exact=True)
+    if buscar.count() != 1:
+        raise ValueError("No se encontró un botón Buscar único en el formulario.")
     fase("Esperando respuesta del servicio de Nómina (máx. 30 s)…")
     # requestfinished, a diferencia de response, confirma que llegó el cuerpo.
     # Mantener el mismo endpoint, operación GraphQL y nombre exacto.
@@ -226,7 +293,7 @@ def ejecutar_lote(nombres, cancelar, avisos, visible=False):
                                 raise ValueError("Ingresa al menos dos palabras.")
                             if pagina is None:
                                 try:
-                                    pagina = abrir_pagina(contexto, fase)
+                                    pagina = abrir_pagina(contexto, fase, cancelar)
                                 except Exception:
                                     fallo_carga = True
                                     raise
@@ -235,6 +302,10 @@ def ejecutar_lote(nombres, cancelar, avisos, visible=False):
                                 break
                             resultado.total, resultado.detalles = consultar(pagina, nombre, fase)
                             resultado.estado = "ENCONTRADO" if resultado.total else "SIN RESULTADOS"
+                        except InterruptedError:
+                            if cancelar.is_set():
+                                break
+                            raise
                         except Exception as exc:
                             resultado.estado = "ERROR"
                             resultado.observacion = f"{etapa}: {str(exc).splitlines()[0]}"[:300]
