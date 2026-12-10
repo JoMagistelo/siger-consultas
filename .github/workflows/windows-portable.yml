@@ -9,33 +9,10 @@ on:
         required: false
         default: false
       version:
-        description: 'Etiqueta para Release (ej. v0.3.0)'
+        description: 'Etiqueta para Release (ej. v1.0.1)'
         type: string
         required: false
-        default: 'v0.3.0'
-  pull_request:
-    paths:
-      - 'app.py'
-      - 'core.py'
-      - 'app_flet.py'
-      - 'dgec_*.py'
-      - 'nomina*.py'
-      - 'tests/**'
-      - 'requirements.txt'
-      - 'GUIA_PORTABLE.md'
-      - '.github/workflows/windows-portable.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'app.py'
-      - 'core.py'
-      - 'app_flet.py'
-      - 'dgec_*.py'
-      - 'nomina*.py'
-      - 'tests/**'
-      - 'requirements.txt'
-      - 'GUIA_PORTABLE.md'
-      - '.github/workflows/windows-portable.yml'
+        default: 'v1.0.1'
 
 permissions:
   contents: read
@@ -139,7 +116,7 @@ jobs:
         shell: bash
         run: |
           if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Version invalida. Usa v0.3.0"; exit 1
+            echo "Version invalida. Usa v1.0.1"; exit 1
           fi
           gh release create "$VERSION" SIGER-Consultas-Windows-x64.zip \
             --title "SIGER Consultas $VERSION — Windows portátil" \
