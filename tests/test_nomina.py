@@ -9,7 +9,7 @@ from openpyxl import load_workbook
 from core import preparar
 from nomina import (Resultado, analizar_respuesta, preparar_nombres, es_respuesta,
                     exportar_nomina, normalizar, consultar, API, abrir_pagina, ejecutar_lote,
-                    ACCION_TIMEOUT_MS, RESPUESTA_TIMEOUT_MS, NAVEGACION_TIMEOUT_MS)
+                    ACCION_TIMEOUT_MS, RESPUESTA_TIMEOUT_MS, NAVEGACION_TIMEOUT_MS, URL, PORTAL_HOME, campo_busqueda)
 
 
 def respuesta(filas, total=None):
@@ -51,6 +51,8 @@ class NominaTests(unittest.TestCase):
 
     def test_consultar_envia_sin_acentos_y_conserva_respuesta(self):
         pagina = MagicMock()
+        pagina.url = URL
+        pagina.locator.return_value.filter.return_value.count.return_value = 1
         evento = pagina.expect_event.return_value.__enter__.return_value
         req = evento.value
         req.url = API
@@ -108,6 +110,8 @@ class NominaTests(unittest.TestCase):
     def test_formulario_directo_no_espera_avisos_ausentes(self):
         contexto = MagicMock()
         pagina = contexto.new_page.return_value
+        pagina.url = URL
+        pagina.goto.return_value.status = 200
         continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
         continuar.is_visible.return_value = aceptar.is_visible.return_value = False
         campo.is_visible.return_value = campo.is_editable.return_value = True
@@ -127,6 +131,8 @@ class NominaTests(unittest.TestCase):
     def test_avisos_visibles_se_cierran_antes_del_formulario(self):
         contexto = MagicMock()
         pagina = contexto.new_page.return_value
+        pagina.url = URL
+        pagina.goto.return_value.status = 200
         continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
         continuar.filter.return_value = continuar
         aceptar.filter.return_value = aceptar
@@ -160,10 +166,57 @@ class NominaTests(unittest.TestCase):
     def test_respuesta_incompleta_o_timeout_no_es_cero(self):
         from playwright.sync_api import TimeoutError
         pagina = MagicMock()
+        pagina.url = URL
+        pagina.locator.return_value.filter.return_value.count.return_value = 1
         pagina.expect_event.side_effect = TimeoutError("Sin cuerpo completo")
         with patch("nomina.clic_opcional"):
             with self.assertRaises(TimeoutError):
                 consultar(pagina, "PERSONA UNO")
+
+
+    def test_campo_alternativo_no_usa_inputs_genericos(self):
+        pagina = MagicMock()
+        pagina.locator.return_value.is_visible.return_value = False
+        role = pagina.get_by_role.return_value
+        role.count.return_value = 1
+        role.is_visible.return_value = True
+        self.assertIs(campo_busqueda(pagina), role)
+        pagina.get_by_role.assert_called_once_with("textbox", name="Nombre del Servidor Público", exact=True)
+        role.count.return_value = 2
+        pagina.get_by_placeholder.return_value.count.return_value = 0
+        self.assertIsNone(campo_busqueda(pagina))
+
+    def test_fallback_a_portal_inicio_tras_http_error(self):
+        contexto = MagicMock()
+        pagina = contexto.new_page.return_value
+        pagina.url = URL
+        pagina.goto.side_effect = [SimpleNamespace(status=404), SimpleNamespace(status=200)]
+        continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
+        continuar.filter.return_value = continuar
+        aceptar.filter.return_value = aceptar
+        continuar.is_visible.return_value = aceptar.is_visible.return_value = False
+        campo.is_visible.return_value = campo.is_editable.return_value = True
+        pagina.locator.side_effect = lambda selector: {
+            "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
+        }[selector]
+        self.assertIs(abrir_pagina(contexto), pagina)
+        self.assertEqual([c.args[0] for c in pagina.goto.call_args_list], [URL, PORTAL_HOME])
+        self.assertTrue(all(c.kwargs["wait_until"] == "commit" for c in pagina.goto.call_args_list))
+
+    def test_cancelacion_no_envia_consulta(self):
+        contexto = MagicMock()
+        cancelar = threading.Event()
+        cancelar.set()
+        with self.assertRaises(InterruptedError):
+            abrir_pagina(contexto, cancelar=cancelar)
+        contexto.new_page.return_value.goto.assert_not_called()
+
+    def test_no_envia_criterio_en_dominio_distinto(self):
+        pagina = MagicMock()
+        pagina.url = "https://otro.example/"
+        with self.assertRaises(ValueError):
+            consultar(pagina, "PERSONA UNO")
+        pagina.locator.return_value.fill.assert_not_called()
 
 
 if __name__ == "__main__":
