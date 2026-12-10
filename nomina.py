@@ -111,7 +111,7 @@ def clic_opcional(locator, timeout=800):
 def campo_busqueda(pagina):
     """Preferir el identificador validado; alternativa por nombre accesible explícito."""
     campo = pagina.locator("#apfName")
-    if campo.is_visible():
+    if campo.count() == 1 and campo.is_visible():
         return campo
     # No elegir un input genérico ni enviar el nombre a un campo ambiguo.
     alternativas = (
@@ -215,12 +215,12 @@ def consultar(pagina, nombre, fase=lambda texto: None):
     nombre = normalizar(nombre)
     if len(nombre.split()) < 2:
         raise ValueError("Ingresa al menos dos palabras.")
+    if urlsplit(pagina.url).hostname != urlsplit(URL).hostname:
+        raise ValueError("El formulario está fuera del dominio esperado.")
     fase("Introduciendo criterio en el formulario…")
     aviso = pagina.locator(".swal2-confirm:visible")
     if aviso.is_visible():
         clic_opcional(aviso)
-    if urlsplit(pagina.url).hostname != urlsplit(URL).hostname:
-        raise ValueError("El formulario está fuera del dominio esperado.")
     campo = campo_busqueda(pagina)
     if campo is None:
         raise ValueError("El formulario de búsqueda ya no está disponible.")
