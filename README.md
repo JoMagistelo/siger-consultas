@@ -1,6 +1,6 @@
-# Sistema de Consultas de Información · v1.0.1
+# Sistema de Consultas de Información · v1.0.2
 
-## Interfaz Flet DGEC · 1.0.1
+## Interfaz Flet DGEC · 1.0.2
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
@@ -71,6 +71,11 @@ Desde PowerShell, con el entorno virtual existente:
 ```
 
 El comando anterior realiza dos consultas explícitas, una con el motor anterior a Flet (revisión local `39dcc128`) y otra con el actual, en el mismo entorno y sin la interfaz gráfica. Solicita un criterio autorizado (por defecto uno ficticio); no exporta resultados ni imprime las coincidencias. Para observar el navegador añade `--visible`. El motor histórico conserva sus tiempos de espera originales. Ejecutar solo cuando exista autorización de acceso al portal; no subir logs con nombres, errores o URLs sensibles.
+
+## Correcciones 1.0.2
+
+- La bienvenida de Nómina y los avisos de entrada se verifican por su estado visible, no por el mero éxito del clic. Si no avanzan, se reintenta con separación de 1.5 s y un máximo de cuatro intentos por control y ruta, dentro del presupuesto de carga existente. Se conserva el modo visible/oculto y no se reintenta el envío de nombres por este mecanismo.
+- Pruebas de regresión para el primer clic sin efecto y bienvenida persistente; integración sintética opcional mediante `VALIDAR.bat --browser`.
 
 ## Correcciones 1.0.1
 
