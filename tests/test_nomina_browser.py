@@ -61,6 +61,38 @@ class NominaBrowserIntegration(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_bienvenida_ignora_primer_clic_y_avanza_en_segundo(self):
+        from playwright.sync_api import sync_playwright
+        url = "https://nomina-fixture.test/nomina"
+        html = """<!doctype html><html><body>
+        <a class="fadeIn2" id="continuar" href="#">Continuar al sitio</a>
+        <input id="apfName" hidden>
+        <script>
+        let clicks = 0;
+        const enlace = document.getElementById('continuar');
+        enlace.addEventListener('click', e => {
+          e.preventDefault();
+          if (++clicks === 2) {
+            enlace.hidden = true;
+            document.getElementById('apfName').hidden = false;
+          }
+        });
+        </script></body></html>"""
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                context = browser.new_context()
+                context.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=html)
+                              if route.request.url == url else route.abort())
+                with patch("nomina.URL", url):
+                    fases = []
+                    page = abrir_pagina(context, fases.append)
+                    self.assertTrue(page.locator("#apfName").is_visible())
+                    self.assertFalse(page.locator("#continuar").is_visible())
+                    self.assertIn("Abriendo el sitio de Nómina (intento 2/4)…", fases)
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()
