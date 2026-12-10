@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import math
+from builtins import TimeoutError as LimiteAviso
 import sys
 import time
 import unicodedata
@@ -74,6 +75,8 @@ RUTA_DIRECTA_TIMEOUT_MS = 25000
 RESPUESTA_TIMEOUT_MS = 30000
 ACCION_TIMEOUT_MS = 8000
 NAVEGADOR_TIMEOUT_MS = 15000
+AVISO_REINTENTO_S = 1.5
+AVISO_MAX_INTENTOS = 4
 
 
 def es_solicitud(request, nombre):
@@ -106,6 +109,26 @@ def clic_opcional(locator, timeout=800):
         return True
     except TimeoutError:
         return False
+
+
+@dataclass
+class AvanceAviso:
+    """Un clic despachado no confirma que desapareció la pantalla."""
+    intentos: int = 0
+    siguiente: float = 0.0
+
+    def intentar(self, locator, etiqueta, fase, timeout):
+        ahora = time.monotonic()
+        if ahora < self.siguiente:
+            return
+        if self.intentos >= AVISO_MAX_INTENTOS:
+            raise LimiteAviso(f"{etiqueta}: sigue visible tras {self.intentos} intentos.")
+        self.intentos += 1
+        fase(f"{etiqueta} (intento {self.intentos}/{AVISO_MAX_INTENTOS})…")
+        # Incluso si Playwright confirma el clic, se exige que el portal avance.
+        # No usar force=True ni JavaScript para saltarse los controles.
+        clic_opcional(locator, timeout)
+        self.siguiente = time.monotonic() + AVISO_REINTENTO_S
 
 
 def campo_busqueda(pagina):
@@ -173,7 +196,9 @@ def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
             continuar = pagina.locator("a.fadeIn2").filter(has_text="Continuar al sitio")
             aceptar = pagina.locator("#modal-apf a.modal-close").filter(has_text="Aceptar")
             enlace_apf = pagina.get_by_role("link", name="Nómina APF", exact=True)
-            enlace_pulsado = continuar_pulsado = aceptar_pulsado = False
+            bienvenida = AvanceAviso()
+            aviso = AvanceAviso()
+            entrada_apf = AvanceAviso()
             fase("Esperando formulario de búsqueda…")
             while restante(hasta) > 0:
                 if detenido():
@@ -183,12 +208,12 @@ def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
                     fase("El portal redirigió fuera del dominio esperado.")
                     break
                 try:
-                    if not continuar_pulsado and continuar.is_visible():
-                        fase("Abriendo el sitio de Nómina…")
-                        continuar_pulsado = clic_opcional(continuar, max(1, min(1000, restante(hasta))))
-                    elif not aceptar_pulsado and aceptar.is_visible():
-                        fase("Cerrando aviso de Nómina…")
-                        aceptar_pulsado = clic_opcional(aceptar, max(1, min(1000, restante(hasta))))
+                    if continuar.is_visible():
+                        bienvenida.intentar(continuar, "Abriendo el sitio de Nómina", fase,
+                                            max(1, min(1000, restante(hasta))))
+                    elif aceptar.is_visible():
+                        aviso.intentar(aceptar, "Cerrando aviso de Nómina", fase,
+                                       max(1, min(1000, restante(hasta))))
                     else:
                         campo = campo_busqueda(pagina)
                         if campo is not None:
@@ -196,9 +221,13 @@ def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
                             if campo.is_editable(timeout=max(1, min(400, restante(hasta)))):
                                 fase("Formulario de Nómina listo.")
                                 return pagina
-                        elif not enlace_pulsado and enlace_apf.count() == 1 and enlace_apf.is_visible():
-                            fase("Entrando a Nómina APF desde su navegación…")
-                            enlace_pulsado = clic_opcional(enlace_apf, max(1, min(1000, restante(hasta))))
+                        elif enlace_apf.count() == 1 and enlace_apf.is_visible():
+                            entrada_apf.intentar(enlace_apf, "Entrando a Nómina APF desde su navegación", fase,
+                                                 max(1, min(1000, restante(hasta))))
+                except LimiteAviso as exc:
+                    ultimo_error = str(exc)
+                    fase(ultimo_error)
+                    break
                 except TimeoutError:
                     pass
                 if restante(hasta) > 0:
