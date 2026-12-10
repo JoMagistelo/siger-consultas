@@ -135,7 +135,7 @@ def ubicacion_segura(pagina):
 
 def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
     """Ruta conocida primero; alternativa por el inicio oficial si no aparece el formulario."""
-    from playwright.sync_api import TimeoutError
+    from playwright.sync_api import Error, TimeoutError
     limite = time.monotonic() + CARGA_TIMEOUT_MS / 1000
     directo = min(limite, time.monotonic() + RUTA_DIRECTA_TIMEOUT_MS / 1000)
 
@@ -147,6 +147,7 @@ def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
 
     pagina = contexto.new_page()
     ultimo_http = None
+    ultimo_error = None
     try:
         for ruta, hasta in ((URL, directo), (PORTAL_HOME, limite)):
             if detenido():
@@ -163,13 +164,16 @@ def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
                 if ultimo_http is not None and ultimo_http >= 400:
                     fase(f"El portal respondió HTTP {ultimo_http}.")
                     continue
-            except TimeoutError:
-                fase("La navegación no respondió a tiempo.")
+            except Error as exc:
+                ultimo_http = None
+                # Conservar categoría de error, sin relajar TLS ni políticas del navegador.
+                ultimo_error = str(exc).splitlines()[0].split(" at https://")[0][:180]
+                fase("La navegación no pudo completarse.")
                 continue
             continuar = pagina.locator("a.fadeIn2").filter(has_text="Continuar al sitio")
             aceptar = pagina.locator("#modal-apf a.modal-close").filter(has_text="Aceptar")
             enlace_apf = pagina.get_by_role("link", name="Nómina APF", exact=True)
-            enlace_pulsado = False
+            enlace_pulsado = continuar_pulsado = aceptar_pulsado = False
             fase("Esperando formulario de búsqueda…")
             while restante(hasta) > 0:
                 if detenido():
@@ -179,12 +183,12 @@ def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
                     fase("El portal redirigió fuera del dominio esperado.")
                     break
                 try:
-                    if continuar.is_visible():
+                    if not continuar_pulsado and continuar.is_visible():
                         fase("Abriendo el sitio de Nómina…")
-                        clic_opcional(continuar, max(1, min(1000, restante(hasta))))
-                    elif aceptar.is_visible():
+                        continuar_pulsado = clic_opcional(continuar, max(1, min(1000, restante(hasta))))
+                    elif not aceptar_pulsado and aceptar.is_visible():
                         fase("Cerrando aviso de Nómina…")
-                        clic_opcional(aceptar, max(1, min(1000, restante(hasta))))
+                        aceptar_pulsado = clic_opcional(aceptar, max(1, min(1000, restante(hasta))))
                     else:
                         campo = campo_busqueda(pagina)
                         if campo is not None:
@@ -201,7 +205,8 @@ def abrir_pagina(contexto, fase=lambda texto: None, cancelar=None):
                     pagina.wait_for_timeout(max(1, min(200, restante(hasta))))
         raise TimeoutError("Formulario de Nómina APF no disponible. "
                            f"Última navegación: HTTP {ultimo_http or 'sin respuesta'}; "
-                           f"ubicación: {ubicacion_segura(pagina)}.")
+                           f"ubicación: {ubicacion_segura(pagina)}. "
+                           f"{ultimo_error or ''}")
     except Exception:
         try:
             pagina.close()
