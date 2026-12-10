@@ -223,6 +223,59 @@ class NominaTests(unittest.TestCase):
             consultar(pagina, "PERSONA UNO")
         pagina.locator.return_value.fill.assert_not_called()
 
+    def test_bienvenida_reintenta_clic_que_no_produce_avance(self):
+        contexto = MagicMock()
+        pagina = contexto.new_page.return_value
+        pagina.url = URL
+        pagina.goto.return_value.status = 200
+        continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
+        continuar.filter.return_value = continuar
+        aceptar.filter.return_value = aceptar
+        aceptar.is_visible.return_value = False
+        campo.count.return_value = 1
+        campo.is_visible.return_value = campo.is_editable.return_value = True
+        pagina.locator.side_effect = lambda selector: {
+            "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
+        }[selector]
+        reloj = [0.0]
+        fases = []
+        with patch("nomina.time.monotonic", side_effect=lambda: reloj[0]), \
+             patch("nomina.clic_opcional", return_value=True) as clic:
+            continuar.is_visible.side_effect = lambda: clic.call_count < 2
+            pagina.wait_for_timeout.side_effect = lambda ms: reloj.__setitem__(0, reloj[0] + ms / 1000)
+            self.assertIs(abrir_pagina(contexto, fases.append), pagina)
+            self.assertEqual(clic.call_count, 2)
+            self.assertTrue(all(c.args[0] is continuar for c in clic.call_args_list))
+            self.assertGreaterEqual(reloj[0], 1.5)
+            self.assertLess(reloj[0], 3)
+            self.assertIn("Abriendo el sitio de Nómina (intento 2/4)…", fases)
+            self.assertEqual(fases[-1], "Formulario de Nómina listo.")
+
+    def test_bienvenida_persistente_limita_reintentos_y_no_envia(self):
+        from playwright.sync_api import TimeoutError
+        contexto = MagicMock()
+        pagina = contexto.new_page.return_value
+        pagina.url = URL
+        pagina.goto.return_value.status = 200
+        continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
+        continuar.filter.return_value = continuar
+        aceptar.filter.return_value = aceptar
+        continuar.is_visible.return_value = True
+        aceptar.is_visible.return_value = False
+        pagina.locator.side_effect = lambda selector: {
+            "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
+        }[selector]
+        reloj = [0.0]
+        pagina.wait_for_timeout.side_effect = lambda ms: reloj.__setitem__(0, reloj[0] + ms / 1000)
+        with patch("nomina.time.monotonic", side_effect=lambda: reloj[0]), \
+             patch("nomina.clic_opcional", return_value=True) as clic:
+            with self.assertRaisesRegex(TimeoutError, "sigue visible tras 4 intentos"):
+                abrir_pagina(contexto)
+            self.assertEqual(clic.call_count, 8)
+            self.assertLess(reloj[0], 20)
+            campo.fill.assert_not_called()
+            pagina.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
