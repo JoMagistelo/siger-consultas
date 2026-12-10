@@ -53,6 +53,7 @@ class NominaTests(unittest.TestCase):
         pagina = MagicMock()
         pagina.url = URL
         pagina.locator.return_value.filter.return_value.count.return_value = 1
+        pagina.locator.return_value.count.return_value = 1
         evento = pagina.expect_event.return_value.__enter__.return_value
         req = evento.value
         req.url = API
@@ -114,6 +115,7 @@ class NominaTests(unittest.TestCase):
         pagina.goto.return_value.status = 200
         continuar, aceptar, campo = MagicMock(), MagicMock(), MagicMock()
         continuar.is_visible.return_value = aceptar.is_visible.return_value = False
+        campo.count.return_value = 1
         campo.is_visible.return_value = campo.is_editable.return_value = True
         pagina.locator.side_effect = lambda selector: {
             "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
@@ -138,6 +140,7 @@ class NominaTests(unittest.TestCase):
         aceptar.filter.return_value = aceptar
         continuar.is_visible.side_effect = [True, False, False]
         aceptar.is_visible.side_effect = [True, False]
+        campo.count.return_value = 1
         campo.is_visible.return_value = campo.is_editable.return_value = True
         pagina.locator.side_effect = lambda selector: {
             "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
@@ -168,6 +171,7 @@ class NominaTests(unittest.TestCase):
         pagina = MagicMock()
         pagina.url = URL
         pagina.locator.return_value.filter.return_value.count.return_value = 1
+        pagina.locator.return_value.count.return_value = 1
         pagina.expect_event.side_effect = TimeoutError("Sin cuerpo completo")
         with patch("nomina.clic_opcional"):
             with self.assertRaises(TimeoutError):
@@ -195,6 +199,7 @@ class NominaTests(unittest.TestCase):
         continuar.filter.return_value = continuar
         aceptar.filter.return_value = aceptar
         continuar.is_visible.return_value = aceptar.is_visible.return_value = False
+        campo.count.return_value = 1
         campo.is_visible.return_value = campo.is_editable.return_value = True
         pagina.locator.side_effect = lambda selector: {
             "a.fadeIn2": continuar, "#modal-apf a.modal-close": aceptar, "#apfName": campo
