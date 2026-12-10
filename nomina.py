@@ -6,7 +6,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import math
-from builtins import TimeoutError as LimiteAviso
 import sys
 import time
 import unicodedata
@@ -109,6 +108,10 @@ def clic_opcional(locator, timeout=800):
         return True
     except TimeoutError:
         return False
+
+
+class LimiteAviso(Exception):
+    pass
 
 
 @dataclass
