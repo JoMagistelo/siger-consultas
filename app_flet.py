@@ -89,17 +89,18 @@ class Panel:
         self.range = ft.Text("0 consultas", size=10)
         self.body = ft.ListView(expand=True, spacing=1)
         table = ft.Column([ui.table_header(columns), self.body], expand=True, spacing=2)
-        self.toolbar = ft.Column([self.import_button], spacing=4, width=255,
+        self.toolbar = ft.Column([self.import_button], spacing=8, width=255,
                                  horizontal_alignment=ft.CrossAxisAlignment.START)
         self.metric_cards = [ui.metric(label, value, partial(self.toggle_filter, i))
                              for i, ((label, _), value) in enumerate(zip(FILTERS, self.values))]
         self.filter_text = ft.Text("Todos los registros", size=10, color=ui.GREEN_DARK)
         self.actions = ft.Row([self.start, self.stop, self.export], spacing=6, wrap=True)
         self.title_row = ft.Row([ft.Text(title, size=13, weight=ft.FontWeight.BOLD), ft.Container(expand=True)],
-                                spacing=6)
+                                spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         self.control = ft.Column([
             self.title_row,
-            ft.Row([self.input, self.toolbar], spacing=9, vertical_alignment=ft.CrossAxisAlignment.START),
+            ft.Container(ft.Row([self.input, self.toolbar], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
+                         padding=ft.Padding.only(top=8, bottom=4)),
             ft.Row(self.metric_cards, spacing=6),
             ft.Row([ft.Text("Resultados disponibles", size=12, weight=ft.FontWeight.BOLD),
                     self.filter_text, ft.Container(expand=True), self.previous, self.range, self.next], spacing=3),
@@ -211,11 +212,12 @@ class SigerPanel(Panel):
                                                  tight=True), padding=6, border_radius=8, bgcolor=ui.CREAM)
         self.connect = ui.button("Conectar Chrome", self.connect_browser, icon=ft.Icons.LANGUAGE)
         self.title_row.controls.extend([self.session_badge, self.connect])
-        self.tipo = ft.Dropdown(width=130, height=38, dense=True, value="PERSONA", text_size=11,
+        self.tipo = ft.Dropdown(width=144, dense=True, value="PERSONA", text_size=11,
+                                content_padding=ft.Padding.symmetric(horizontal=10, vertical=8),
                                 options=[ft.DropdownOption(key="PERSONA", text="PERSONA"), ft.DropdownOption(key="EMPRESA", text="EMPRESA")],
                                 on_select=self.change_input)
         self.toolbar.width = 205
-        self.toolbar.controls.insert(0, ft.Row([self.tipo], spacing=0))
+        self.toolbar.controls.insert(0, self.tipo)
         self.toolbar.controls.append(ft.Text("Doble clic: detalles · lápiz: editar", size=9,
                                               color=ft.Colors.ON_SURFACE_VARIANT))
         self.parallel = ft.OutlinedButton(content="Consultar 2 a la vez (beta)",
@@ -554,9 +556,13 @@ class NominaPanel(Panel):
             except queue.Empty:
                 break
             dirty = True
-            if kind == "trabajando":
+            if kind == "fase":
+                if not self.cancelar.is_set():
+                    self.status.value = str(data)
+            elif kind == "trabajando":
                 self.records[data].estado = "CONSULTANDO"
-                self.status.value = f"Consultando: {self.records[data].consulta}"
+                if not self.cancelar.is_set():
+                    self.status.value = f"Preparando consulta {data + 1}: {self.records[data].consulta}"
             elif kind == "fila":
                 i, r = data
                 self.records[i] = r
@@ -567,6 +573,10 @@ class NominaPanel(Panel):
                 self.last_error = str(data)
             elif kind == "fin":
                 self.finish()
+        if self.running and self.worker is not None and not self.worker.is_alive() and self.avisos.empty():
+            self.last_error = self.last_error or "El hilo de Nómina terminó sin notificar el cierre."
+            self.finish()
+            dirty = True
         if dirty:
             self.detail.disabled = self.selected is None or not self.records[self.selected].detalles
             self.refresh(update=False)

@@ -127,7 +127,7 @@ class TestMigration(unittest.TestCase):
             siger.drain()
             self.assertEqual(siger.session_light.bgcolor, color)
             self.assertEqual(siger.connected, connected)
-        self.assertEqual(VERSION, "1.0.0")
+        self.assertEqual(VERSION, "1.0.1")
 
     def test_filtered_pagination(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -141,6 +141,41 @@ class TestMigration(unittest.TestCase):
         self.assertEqual(len(siger.body.controls), 3)
         asyncio.run(siger.toggle_filter(1, None))
         self.assertEqual(siger.offset, 0)
+
+
+    def test_nomina_worker_events_preserve_independent_state(self):
+        from nomina import Resultado
+        page = Mock()
+        _, siger, nomina = build_workspace(page, FakeWorker)
+        nomina.input.value = "PERSONA FICTICIA\nOTRA PERSONA"
+        nomina.prepare()
+        nomina.begin(2)
+        nomina.avisos.put(("trabajando", 0))
+        nomina.avisos.put(("fase", "Esperando formulario de búsqueda…"))
+        nomina.drain()
+        self.assertEqual(nomina.status.value, "Esperando formulario de búsqueda…")
+        self.assertEqual(nomina.records[0].estado, "CONSULTANDO")
+        self.assertFalse(siger.running)
+        nomina.avisos.put(("fila", (0, Resultado("PERSONA FICTICIA", "ENCONTRADO", 1,
+                                             [{"nombre": "PERSONA FICTICIA"}]))))
+        nomina.avisos.put(("trabajando", 1))
+        nomina.avisos.put(("fase", "Esperando respuesta del servicio de Nómina"))
+        nomina.drain()
+        self.assertEqual(nomina.batch_done, 1)
+        self.assertEqual(nomina.records[0].total, 1)
+        self.assertTrue(nomina.running)
+        nomina.cancelar.set()
+        nomina.avisos.put(("fin", None))
+        nomina.drain()
+        self.assertFalse(nomina.running)
+        self.assertEqual(nomina.records[1].estado, "PENDIENTE")
+        self.assertEqual(nomina.progress.value, 0.5)
+
+    def test_rpc_toolbar_does_not_force_dropdown_height(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        self.assertIsNone(siger.tipo.height)
+        self.assertIs(siger.toolbar.controls[0], siger.tipo)
+        self.assertGreaterEqual(siger.toolbar.spacing, 8)
 
 
 if __name__ == "__main__":

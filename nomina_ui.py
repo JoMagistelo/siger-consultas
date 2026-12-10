@@ -131,7 +131,10 @@ class NominaTab(ttk.Frame):
         try:
             while True:
                 clase, datos = self.avisos.get_nowait()
-                if clase == "trabajando":
+                if clase == "fase":
+                    if not self.cancelar.is_set():
+                        self.estado.configure(text=datos)
+                elif clase == "trabajando":
                     self.resultados[datos].estado = "CONSULTANDO"
                     self._fila(datos)
                     self.estado.configure(text=f"Consultando: {self.resultados[datos].consulta}")

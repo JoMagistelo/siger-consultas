@@ -1,6 +1,6 @@
-# Sistema de Consultas de Información · v1.0.0
+# Sistema de Consultas de Información · v1.0.1
 
-## Interfaz Flet DGEC · 1.0.0
+## Interfaz Flet DGEC · 1.0.1
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
@@ -51,6 +51,36 @@ Chrome moderno no admite depuración remota del perfil predeterminado. No expong
 
 Pruebas: `python -m unittest discover -s tests -v`.
 
+
+## Validación y compilación local (repositorio privado)
+
+- `INSTALAR.bat`: instala las dependencias en el entorno virtual local.
+- `VALIDAR.bat`: comprueba sintaxis y ejecuta todas las pruebas unitarias, sin consultar el portal real.
+- `VALIDAR.bat --browser`: añade el recorrido Playwright con datos ficticios e interceptación de red. Requiere Chromium de Playwright instalado (por ejemplo, `python -m playwright install chromium` en el entorno virtual).
+- `COMPILAR.bat`: instala las herramientas de compilación y Chromium, valida el código, construye el EXE, ejecuta su autoprueba y genera el ZIP en `dist/`. No publica ni sube artefactos a GitHub.
+- `INICIAR.bat`: inicia la aplicación.
+
+GitHub Actions queda disponible únicamente bajo ejecución manual (workflow_dispatch). No se instala ningún runner propio, no se envían logs ni resultados de prueba a GitHub y no se modifican reglas de protección de ramas. Los checks históricos fallidos no son resultados de las pruebas locales; comprobar localmente antes de fusionar y no compartir expedientes ni perfiles.
+
+### Diagnóstico comparativo de Nómina
+
+Desde PowerShell, con el entorno virtual existente:
+
+```powershell
+.\.venv\Scripts\python.exe diagnosticar_nomina.py --comparar
+```
+
+El comando anterior realiza dos consultas explícitas, una con el motor anterior a Flet (revisión local `39dcc128`) y otra con el actual, en el mismo entorno y sin la interfaz gráfica. Solicita un criterio autorizado (por defecto uno ficticio); no exporta resultados ni imprime las coincidencias. Para observar el navegador añade `--visible`. El motor histórico conserva sus tiempos de espera originales. Ejecutar solo cuando exista autorización de acceso al portal; no subir logs con nombres, errores o URLs sensibles.
+
+## Correcciones 1.0.1
+
+- Selector Persona/Empresa sin altura forzada y con separación vertical respecto a la conexión y al botón Importar Archivo.
+- Nómina APF muestra la fase de ejecución (navegador, portal, formulario, envío y validación). La carga del formulario comparte un presupuesto de 45 s (navegación hasta 20 s por intento dentro de ese presupuesto); el servicio tiene 30 s para completar la respuesta después de iniciar la espera. La apertura del navegador puede intentar hasta tres canales, 15 s por canal. No son garantías de latencia del portal ni del cierre del navegador.
+- Primero intenta la ruta directa conocida, después la página inicial oficial y su enlace Nómina APF si es necesario; se reconoce el campo original o un campo único identificado por su nombre accesible. No se cambian certificados, permisos, endpoint GraphQL ni se ingresan criterios en otro dominio.
+- Los avisos opcionales de entrada se cierran solo cuando están presentes; ya no se espera 15 s por cada aviso ausente ni se añade la pausa fija después de cada respuesta.
+- Si el portal no llega a estar disponible, la fila intentada queda en ERROR y las restantes pendientes; no se repite el arranque fallido por cada nombre. No se confunde un timeout con cero coincidencias.
+- El motor conserva el formulario público, los criterios normalizados y la validación de coincidencias. La captura espera a que termine de descargarse la respuesta GraphQL.
+- Diagnóstico: si hay demora, anota la fase y la observación de la fila; opcionalmente usa Mostrar navegador (diagnóstico).
 
 ## Nómina Transparente APF
 

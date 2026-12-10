@@ -7,7 +7,7 @@
 3. Abre `SIGER-Consultas\SIGER-Consultas.exe`. No requiere instalar Python, pip, Playwright ni Chrome.
 4. Pulsa **Conectar Chrome**: la aplicación abrirá su Chromium empaquetado. Inicia sesión en SIGER y resuelve el CAPTCHA manualmente.
 5. Entra a **Consulta pública**. Si aparece el formulario, la luz pasa a verde.
-6. Pega nombres en el cuadro o importa Excel/TXT, revisa la vista previa (doble clic para corregir), consulta y exporta los resultados.
+6. Pega nombres en el cuadro, revisa la vista previa (lápiz para corregir; doble clic para detalles), consulta y exporta los resultados. Importar Archivo se reserva para integración financiera.
 
 El equipo necesita Windows 10/11 de 64 bits, conexión a Internet y autorización de acceso a SIGER. No hacen falta permisos de administrador para extraer el ZIP.
 
@@ -23,9 +23,9 @@ El equipo necesita Windows 10/11 de 64 bits, conexión a Internet y autorizació
 
 ## Para compilar / publicar una nueva versión (mantenedores)
 
-El workflow `.github/workflows/windows-portable.yml` compila automáticamente el ZIP en Windows y ejecuta `SIGER-Consultas.exe --self-test` sin acceder a SIGER. Descarga el archivo desde la pestaña **Actions** del repositorio, ejecución **Windows portable (sin instalar Python)**, sección **Artifacts**.
+Desde Windows, ejecuta `COMPILAR.bat` en el repositorio. Instala dependencias de compilación, valida localmente, construye el EXE, ejecuta `--self-test` y genera `dist/SIGER-Consultas-Windows-x64.zip`. No sube artefactos. `VALIDAR.bat` ejecuta las pruebas unitarias por separado; `VALIDAR.bat --browser` añade la prueba sintética con Chromium. El workflow `.github/workflows/windows-portable.yml` queda como opción manual de GitHub Actions, sujeta a cuota y facturación.
 
-Después de probarlo manualmente en Windows con la sesión del usuario, se puede usar **Run workflow** en la rama `main`, con `publicar_release=true` y `version=v0.3.0`, para publicar el ZIP en Releases. Esa acción es opcional y explícita; no publica las versiones de los PR sin validarlas.
+Después de probarlo manualmente en Windows con la sesión del usuario, se puede usar **Run workflow** en la rama `main`, con `publicar_release=true` y `version=v1.0.1`, para publicar el ZIP en Releases. Esa acción es opcional y explícita; no publica las versiones de los PR sin validarlas.
 
 No publiques archivos Excel, TXT con datos personales, capturas, cookies ni perfiles del navegador en GitHub.
 
