@@ -67,6 +67,7 @@ class RpcView:
         if not self.panel.motor.is_alive():
             self.render("error", "El motor de Chrome no está disponible. Reinicia la aplicación.")
             return
+        self.panel.motor.cancelar.clear()
         self.pending = uuid4().hex
         datos = {"solicitud": self.pending, "criterios": self.criterios.copy()}
         if empresa is not None:
@@ -170,7 +171,10 @@ class RpcView:
             items.append(ft.Container(
                 ft.Row([ui.cell(socio.get(k, "") or "—", width)
                         for k, (_, width) in zip(campos, SOC_COLS)], spacing=0),
-                bgcolor=ui.CREAM if len(items) % 2 else ui.WHITE, padding=2))
+                bgcolor=ui.CREAM if len(items) % 2 else ui.WHITE, padding=2,
+                tooltip=" · ".join(f"{label}: {socio.get(key) or '—'}" for label, key in (
+                    ("Serie", "serie"), ("Fecha de constitución", "fecha_constitucion"),
+                    ("Acciones", "acciones"), ("Total", "total"), ("Valor", "valor")))))
         self.rows.controls = items or [ft.Text("Sin socios para mostrar con ese filtro.", size=11)]
         self.socios_count.value = f"{len(items)} de {len(self.ficha.get('socios', []))} registros"
 
