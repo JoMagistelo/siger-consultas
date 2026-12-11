@@ -212,7 +212,7 @@ def carpeta_evidencias():
     return destino
 
 
-def recorrer(frame, tabla, cancelar, fase, destino=None):
+def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None):
     (actual, paginas, total), data = leer_tabla(frame, tabla)
     if actual != 1:
         raise RpcError("La extracción debe comenzar en la primera página.")
@@ -233,6 +233,8 @@ def recorrer(frame, tabla, cancelar, fase, destino=None):
             por_id(frame, tabla).screenshot(path=str(archivo), timeout=15000, animations="disabled")
             evidencias.append(str(archivo))
         filas.extend(actuales)
+        if avance is not None:
+            avance(list(filas), total)
         if numero < paginas:
             _, data = siguiente(frame, tabla, numero, paginas, total, cancelar)
     if len(filas) != total:
@@ -258,7 +260,7 @@ def buscar(frame, criterios, cancelar, fase):
         raise RpcError("No se permiten búsquedas sin criterio.")
     if visible(frame, MODAL_PAGO):
         raise RpcError("Cierra manualmente el aviso de pago antes de continuar.")
-    fase("Consultando nuevamente el criterio en el formulario público…")
+    fase("Consultando criterio en el formulario público…")
     for campo, valor in (("fme", ""), ("clvOficina", ""), ("clvEstado", ""),
                          ("rsocial", criterios["razon"]), ("nombre", criterios["nombre"]),
                          ("apellido_paterno", criterios["paterno"]), ("apellido_materno", criterios["materno"])):
@@ -282,12 +284,14 @@ def buscar(frame, criterios, cancelar, fase):
       }
     }""", TABLA)
     # Usar el clic nativo para que PrimeFaces aplique su propia respuesta y ViewState.
+    fase("Esperando respuesta de la búsqueda de SIGER…")
     with frame.page.expect_response(respuesta_busqueda, timeout=TIMEOUT) as evento:
         por_id(frame, BUSCAR).click(timeout=10000)
     respuesta = evento.value
     if respuesta.status != 200:
         raise RpcError(f"El RPC respondió HTTP {respuesta.status}.")
     cantidad, _ = analizar_xml(respuesta.text())
+    fase(f"SIGER respondió: {cantidad} coincidencias. Verificando tabla…")
     def preparada():
         try:
             estado, data = leer_tabla(frame, TABLA)
@@ -305,7 +309,7 @@ def buscar(frame, criterios, cancelar, fase):
             pass
         return None
     try:
-        esperar(frame.page, preparada, cancelar, "No se confirmó la actualización de resultados.")
+        esperar(frame.page, preparada, cancelar, "El servidor respondió pero no se confirmó la actualización visible de resultados.", 15000)
     finally:
         try:
             frame.evaluate("() => { window.__rpcObservador?.disconnect(); delete window.__rpcObservador; delete window.__rpcTablaAnterior; }")
@@ -314,8 +318,9 @@ def buscar(frame, criterios, cancelar, fase):
     return cantidad
 
 
-def listar(frame, criterios, cancelar, fase):
-    cantidad = buscar(frame, criterios, cancelar, fase)
+def listar(frame, criterios, cancelar, fase, *, cantidad=None):
+    if cantidad is None:
+        cantidad = buscar(frame, criterios, cancelar, fase)
     if not cantidad:
         return {"empresas": [], "evidencias": [], "total": 0}
     destino = carpeta_evidencias()
@@ -359,8 +364,30 @@ def seleccionar(frame, empresa, cancelar):
     objetivo = int(empresa["pagina"])
     if objetivo < 1 or objetivo > pagina[1]:
         raise RpcError("La empresa ya no está en la página registrada; actualiza coincidencias.")
-    for n in range(1, objetivo):
-        _, data = siguiente(frame, TABLA, n, pagina[1], pagina[2], cancelar)
+    while pagina[0] != objetivo:
+        comprobar(cancelar)
+        actual, paginas, total = pagina
+        paginador = por_id(frame, TABLA + "_paginator_bottom")
+        # Intentar primero el número de página exacto; si no está en la ventana
+        # del paginador, avanzar/retroceder por el control nativo.
+        boton = paginador.get_by_text(str(objetivo), exact=True)
+        destino = objetivo
+        if boton.count() != 1 or not boton.is_visible():
+            direccion = 1 if objetivo > actual else -1
+            boton = paginador.locator(".ui-paginator-next:visible" if direccion > 0 else ".ui-paginator-prev:visible")
+            destino = actual + direccion
+        if boton.count() != 1 or not boton.is_visible():
+            raise RpcError("No se encontró el control de la página de la empresa.")
+        boton.click(timeout=10000)
+        def nueva_pagina():
+            try:
+                estado, contenido = leer_tabla(frame, TABLA)
+                if estado == (destino, paginas, total):
+                    return estado, contenido
+            except Exception:
+                pass
+            return None
+        pagina, data = esperar(frame.page, nueva_pagina, cancelar, "No se confirmó la página solicitada.")
     filas = convertir_filas(data, TABLA, pagina[2])
     matches = [i for i, r in enumerate(filas) if clave_empresa(r) == clave_empresa(empresa)]
     if len(matches) != 1:
@@ -390,9 +417,10 @@ def seleccionar(frame, empresa, cancelar):
     esperar(frame.page, seleccionada, cancelar, "No se confirmó la selección de la empresa.", 20000)
 
 
-def revisar(frame, criterios, empresa, cancelar, fase):
+def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avance=None):
     page = frame.page
-    buscar(frame, criterios, cancelar, fase)
+    if not reutilizar:
+        buscar(frame, criterios, cancelar, fase)
     seleccionar(frame, empresa, cancelar)
     if visible(frame, PAGO):
         return {"estado": "RESTRINGIDA", "datos": {}, "socios": [],
@@ -419,6 +447,9 @@ def revisar(frame, criterios, empresa, cancelar, fase):
         if not visible(ficha, BOTON_SOCIOS):
             resultado["mensaje"] = "La ficha no ofrece un control visible para consultar socios."
             return resultado
+        resultado["socios_estado"] = "CARGANDO"
+        if avance is not None:
+            avance(dict(resultado))
         fase("Abriendo la tabla pública de socios…")
         por_id(ficha, BOTON_SOCIOS).click(timeout=10000)
         try:
@@ -427,7 +458,12 @@ def revisar(frame, criterios, empresa, cancelar, fase):
                 resultado["mensaje"] = "La consulta de socios requiere pago."
                 resultado["socios_estado"] = "RESTRINGIDA"
                 return resultado
-            socios, _ = recorrer(modal, SOCIOS, cancelar, fase)
+            def socios_parciales(filas, total):
+                resultado["socios"] = filas
+                resultado["socios_total"] = total
+                if avance is not None:
+                    avance(dict(resultado))
+            socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales)
             resultado["socios"] = socios
             resultado["socios_estado"] = "COMPLETA"
         except Exception as exc:
@@ -459,3 +495,28 @@ def revisar(frame, criterios, empresa, cancelar, fase):
         except Exception:
             if resultado is not None:
                 resultado["aviso_regreso"] = "No se confirmó el regreso al buscador. Regresa manualmente en Chrome."
+
+
+def vista_coincide(frame, criterios, lista):
+    """Reutilizar solo una vista viva que conserva el criterio y las filas guardadas."""
+    try:
+        validar_origen(frame)
+        if visible(frame, MODAL_PAGO) or not visible(frame, TABLA):
+            return False
+        for campo, valor in (("rsocial", criterios["razon"]), ("nombre", criterios["nombre"]),
+                             ("apellido_paterno", criterios["paterno"]), ("apellido_materno", criterios["materno"])):
+            control = por_id(frame, "formValores:" + campo)
+            cantidad = control.count()
+            if cantidad == 0 and not valor.strip():
+                continue
+            if cantidad != 1 or normal(control.input_value(timeout=2000)) != normal(valor):
+                return False
+        estado, data = leer_tabla(frame, TABLA)
+        actual, _, total = estado
+        if total != lista["total"]:
+            return False
+        esperadas = [clave_empresa(r) for r in lista["empresas"] if r["pagina"] == actual]
+        presentes = [clave_empresa(r) for r in convertir_filas(data, TABLA, total)]
+        return presentes == esperadas
+    except Exception:
+        return False

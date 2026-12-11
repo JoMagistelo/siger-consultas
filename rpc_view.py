@@ -28,6 +28,7 @@ class RpcView:
         self.empresa = None
         self.ficha = None
         self.cache = {}
+        self.errores_precarga = {}
         self.fichas = {}
         self.evidence_index = 0
         self.view = "empresas"
@@ -50,8 +51,19 @@ class RpcView:
                                      content=self.body, actions=[])
         self.render("empresas")
         self.page.show_dialog(self.dialog)
-        if record.estado == "ENCONTRADO" and not self.panel.running and self.lista is None:
-            self.request("rpc_listar")
+        # Abrir siempre desde memoria. No enviar una búsqueda al hacer doble clic.
+
+    def precargar(self, criterios, detalle=None, error=None):
+        key = tuple(criterios.items())
+        self.cache.pop(key, None)
+        self.errores_precarga.pop(key, None)
+        for ficha in list(self.fichas):
+            if ficha[0] == key:
+                self.fichas.pop(ficha)
+        if detalle is not None:
+            self.cache[key] = detalle
+        elif error:
+            self.errores_precarga[key] = error
 
     async def close(self, e):
         if self.busy:
@@ -89,7 +101,12 @@ class RpcView:
         if data.get("solicitud") != self.pending or not self.dialog:
             return
         if kind == "rpc_fase":
-            self.render("espera", data["texto"])
+            if self.view not in ("ficha", "socios"):
+                self.render("espera", data["texto"])
+            return
+        if kind == "rpc_parcial":
+            self.ficha = data["detalle"]
+            self.render("socios" if self.view == "socios" else "ficha")
             return
         self.pending = None
         if kind == "rpc_error":
@@ -104,12 +121,12 @@ class RpcView:
             if (self.ficha["estado"] == "RESTRINGIDA" or
                 self.ficha.get("socios_estado") in ("COMPLETA", "RESTRINGIDA", "NO DISPONIBLE")):
                 self.fichas[(self.key, clave_empresa(self.empresa))] = self.ficha
-            self.render("ficha")
+            self.render("socios" if self.view == "socios" else "ficha")
 
     async def choose(self, empresa, e):
         self.empresa = empresa
         self.fill_empresas(self.search.value or "")
-        self.review.disabled = False
+        self.review.disabled = self.panel.running
         self.page.update()
 
     async def review_company(self, e):
@@ -177,8 +194,12 @@ class RpcView:
                     ("Acciones", "acciones"), ("Total", "total"), ("Valor", "valor")))))
         self.rows.controls = items or [ft.Text("Sin socios para mostrar con ese filtro.", size=11)]
         self.socios_count.value = f"{len(items)} de {len(self.ficha.get('socios', []))} registros"
+        if self.ficha.get("socios_estado") != "COMPLETA" and "socios_total" in self.ficha:
+            self.socios_count.value += f" recuperados · {self.ficha['socios_total']} anunciados"
 
     def render(self, view, message=""):
+        anterior = self.view
+        filtro_anterior = (self.search.value or "") if anterior == view == "socios" and hasattr(self, "search") else ""
         self.view = view
         if self.dialog is None:
             return
@@ -200,10 +221,10 @@ class RpcView:
         elif view == "empresas":
             if record.estado != "ENCONTRADO":
                 content.append(ft.Text("No hay coincidencias registrales disponibles para revisar.", size=11))
-            elif self.panel.running:
-                content.append(ft.Text("Finaliza el lote antes de consultar detalles de empresas.", size=11))
             elif self.lista is None:
-                content.append(ft.Text("Se recuperarán las páginas de coincidencias y sus evidencias.", size=11))
+                content.append(ft.Text(self.errores_precarga.get(self.key, "Este resultado solo tiene el conteo. Consulta con detalles para recuperar las empresas."), size=11))
+                if not self.panel.running:
+                    actions.insert(0, ui.button("Recuperar empresas", self.update_list))
             else:
                 content.append(ft.Text(f"{self.lista['total']} coincidencias recuperadas · "
                                        f"{len(self.lista['evidencias'])} evidencias originales", size=12))
@@ -214,8 +235,8 @@ class RpcView:
                 self.rows = ft.ListView(expand=True, spacing=2)
                 content.extend([self.search, ui.table_header(EMP_COLS), self.rows])
                 self.fill_empresas("")
-                self.review = ui.button("Revisar", self.review_company, disabled=self.empresa is None)
-                actions = [ft.OutlinedButton(content="Actualizar", on_click=self.update_list),
+                self.review = ui.button("Revisar", self.review_company, disabled=self.empresa is None or self.panel.running)
+                actions = [ft.OutlinedButton(content="Actualizar", on_click=self.update_list, disabled=self.panel.running),
                            ft.OutlinedButton(content="Evidencias", on_click=self.show_evidences,
                                              disabled=not self.lista["evidencias"]),
                            self.review, *actions]
@@ -231,25 +252,29 @@ class RpcView:
                                                   spacing=2), bgcolor=ui.CREAM, padding=8, border_radius=4)
                           for k, v in self.ficha["datos"].items()]
                 content.extend([ft.Text(f"Socios: {self.ficha.get('socios_estado', 'NO DISPONIBLE')} · "
-                                        f"{len(self.ficha.get('socios', []))} registros", size=11),
+                                        f"{len(self.ficha.get('socios', []))}" + (f" de {self.ficha['socios_total']}" if "socios_total" in self.ficha else "") + " registros", size=11),
                                 ft.ListView(controls=fields, expand=True, spacing=4)])
                 if self.ficha.get("mensaje"):
                     content.append(ft.Text(self.ficha["mensaje"], size=10, color=ui.DANGER))
                 actions.insert(0, ui.button("Ver socios", self.show_partners,
                                             disabled=not self.ficha.get("socios")))
+            if self.busy:
+                content.append(ft.ProgressBar(color=ui.GREEN))
             if self.ficha.get("aviso_regreso"):
                 content.append(ft.Text(self.ficha["aviso_regreso"], size=10, color=ui.DANGER))
-            actions.insert(0, ft.OutlinedButton(content="Regresar", on_click=self.back))
+            actions.insert(0, ft.OutlinedButton(content="Regresar", on_click=self.back, disabled=self.busy))
         elif view == "socios":
             content.extend([ft.Text(self.empresa["razon"], size=13, weight=ft.FontWeight.BOLD),
                             ft.Text("Coincidencias de nombres no acreditan identidad. RFC vacío = no disponible.",
                                     size=10)])
-            self.search = ft.TextField(hint_text="Filtrar por nombre, apellidos o RFC disponible", text_size=11,
+            if self.ficha.get("socios_estado") != "COMPLETA":
+                content.append(ft.Text("Lectura " + self.ficha.get("socios_estado", "INCOMPLETA").lower() + ": los registros disponibles todavía no constituyen la tabla completa.", size=11, color=ui.DANGER))
+            self.search = ft.TextField(value=filtro_anterior, hint_text="Filtrar por nombre, apellidos o RFC disponible", text_size=11,
                                        on_change=self.search_socios)
             self.rows = ft.ListView(expand=True, spacing=2)
             self.socios_count = ft.Text("", size=10)
             content.extend([self.search, self.socios_count, ui.table_header(SOC_COLS), self.rows])
-            self.fill_socios("")
+            self.fill_socios(filtro_anterior)
             actions.insert(0, ft.OutlinedButton(content="Ficha registral", on_click=self.show_ficha))
         elif view == "evidencias":
             evidencias = self.lista["evidencias"]

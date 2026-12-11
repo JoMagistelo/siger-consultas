@@ -248,6 +248,8 @@ class Navegador(threading.Thread):
         contexto = None
         previo = None
         ultimo = 0.0
+        rpc_listas = {}
+        rpc_activa = None
         try:
             with sync_playwright() as pw:
                 while self.vivo:
@@ -276,10 +278,54 @@ class Navegador(threading.Thread):
                             except Exception as exc:
                                 self.enviar('error', texto=str(exc))
                         ultimo = 0
+                    elif accion == 'consultar_con_detalles':
+                        from rpc_detalles import buscar, listar, RpcError
+                        contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
+                        pagina = self.localizar(contextos)
+                        if not pagina:
+                            self.enviar('error', texto='No se detectó Consulta pública. Conecta Chrome.')
+                            self.enviar('fin')
+                            continue
+                        self.enviar('estado', valor='CONSULTANDO')
+                        for grupo in agrupar_pendientes(datos):
+                            if self.cancelar.is_set():
+                                break
+                            criterio = grupo[0][1].criterios()
+                            clave = tuple(criterio.items())
+                            rpc_activa = None
+                            rpc_listas.pop(clave, None)
+                            cantidad = None
+                            for indice, _ in grupo:
+                                self.enviar('trabajando', indice=indice)
+                            def fase(texto):
+                                self.enviar('log', texto=texto)
+                            try:
+                                cantidad = buscar(pagina, criterio, self.cancelar, fase)
+                                detalle = listar(pagina, criterio, self.cancelar, fase, cantidad=cantidad)
+                                rpc_listas[clave] = detalle
+                                rpc_activa = clave
+                                self.enviar('rpc_precargado', criterios=criterio, detalle=detalle)
+                                estado = 'ENCONTRADO' if cantidad else 'SIN RESULTADOS'
+                                mensaje = 'Coincidencias recuperadas; verificar identidad' if cantidad else ''
+                            except Exception as exc:
+                                estado = ('ENCONTRADO' if cantidad else 'SIN RESULTADOS') if cantidad is not None else 'ERROR'
+                                mensaje = (str(exc)[:180] if isinstance(exc, RpcError) else
+                                           'No se completó la consulta detallada. Verifica la sesión.')
+                                self.enviar('rpc_precarga_error', criterios=criterio, texto=mensaje)
+                                if cantidad:
+                                    mensaje = 'Listado no recuperado: ' + mensaje
+                            for indice, _ in grupo:
+                                self.enviar('fila', indice=indice, estado=estado, cantidad=cantidad, mensaje=mensaje)
+                            if self.cancelar.wait(0.6):
+                                break
+                            if not self.pagina_lista(pagina):
+                                break
+                        self.enviar('fin')
+                        ultimo = 0
                     elif accion in ('rpc_listar', 'rpc_revisar'):
                         # Los detalles comparten el mismo hilo propietario de Playwright.
                         # No ejecutar junto con el lote ni cambiar el motor rápido.
-                        from rpc_detalles import listar, revisar
+                        from rpc_detalles import listar, revisar, vista_coincide
                         solicitud = datos['solicitud']
                         try:
                             contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
@@ -288,10 +334,24 @@ class Navegador(threading.Thread):
                                 raise ValueError('Entra a Consulta pública con una sesión activa de SIGER.')
                             def fase(texto):
                                 self.enviar('rpc_fase', solicitud=solicitud, texto=texto)
+                            clave = tuple(datos['criterios'].items())
                             if accion == 'rpc_listar':
+                                rpc_activa = None
                                 detalle = listar(pagina, datos['criterios'], self.cancelar, fase)
+                                rpc_listas[clave] = detalle
+                                rpc_activa = clave
                             else:
-                                detalle = revisar(pagina, datos['criterios'], datos['empresa'], self.cancelar, fase)
+                                lista = rpc_listas.get(clave)
+                                reutilizar = (rpc_activa == clave and lista is not None and
+                                              vista_coincide(pagina, datos['criterios'], lista))
+                                rpc_activa = None
+                                if not reutilizar:
+                                    fase('Restaurando vista de una consulta anterior…')
+                                def avance(parcial):
+                                    self.enviar('rpc_parcial', solicitud=solicitud, detalle=parcial)
+                                detalle = revisar(pagina, datos['criterios'], datos['empresa'],
+                                                  self.cancelar, fase, reutilizar=reutilizar, avance=avance)
+                                rpc_activa = clave
                             self.enviar('rpc_resultado', solicitud=solicitud, accion=accion, detalle=detalle)
                         except Exception as exc:
                             from rpc_detalles import RpcError
@@ -301,6 +361,7 @@ class Navegador(threading.Thread):
                         finally:
                             ultimo = 0
                     elif accion in ('consultar', 'consultar_paralelo'):
+                        rpc_activa = None
                         self.cancelar.clear()
                         contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
                         pagina = self.localizar(contextos)

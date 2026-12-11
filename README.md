@@ -1,6 +1,6 @@
-# Sistema de Consultas de Información · v1.1.0
+# Sistema de Consultas de Información · v1.1.1
 
-## Interfaz Flet DGEC · 1.1.0
+## Interfaz Flet DGEC · 1.1.1
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
@@ -53,12 +53,12 @@ Solo se intenta registrar estructura de tablas, controles, encabezados de una li
 
 `VALIDAR.bat` ejecuta las pruebas unitarias sin contactar SIGER. `VALIDAR.bat --browser` añade una prueba sintética de la estructura y privacidad con Chromium instalado. No modifica el motor de consultas ni la versión de la aplicación.
 
-## Consulta detallada del RPC (1.1.0)
+## Consulta detallada del RPC (1.1.1)
 
-1. Conecta Chrome y realiza el lote como hasta ahora. Se conserva el motor rápido, incluida la opción beta; el conteo inicial no descarga empresas ni socios.
-2. Termina el lote y haz doble clic en un registro ENCONTRADO. La aplicación repite exclusivamente ese criterio mediante el formulario normal del portal, recorre las páginas de empresas y captura las tablas originales. Verifica encabezados, total y avance de página; una lectura incompleta se informa como error.
-3. Filtra por FME, razón social u oficina. Selecciona una empresa y pulsa Revisar. Se vuelve a localizar la fila por FME, razón social y oficina. Si SIGER indica que requiere pago, se conserva la coincidencia y se muestra la restricción; no se pulsa el botón de pago ni se solicita el contenido restringido.
-4. En una ficha pública se recuperan los campos generales visibles y, cuando está disponible, la tabla de socios completa. Ver socios permite filtrar nombres, apellidos y RFC que el portal muestre. RFC vacío no equivale a inexistencia; una coincidencia de nombre no confirma identidad. CURP y fecha de nacimiento se excluyen. Los campos complementarios de socios están disponibles en la descripción emergente de la fila. Los actos y PDF no se descargan en esta versión.
+1. Conecta Chrome y pulsa Consultar lista. Cada criterio se consulta una sola vez mediante el formulario visible y, si hay coincidencias, se recuperan las páginas de empresas y capturas en ese mismo recorrido. El tiempo inicial incluye la latencia real del servidor y sus páginas. Solo conteo · 2 a la vez (beta) conserva el motor previo para lotes en los que no se necesitan detalles.
+2. Haz doble clic en un registro ENCONTRADO: muestra la lista guardada en memoria, sin enviar una búsqueda. Si solo existe el conteo o falló la recuperación, se informa y se ofrece Recuperar empresas como acción explícita. Verifica encabezados, total y avance de página; una lectura incompleta se informa como error.
+3. Filtra por FME, razón social u oficina. Selecciona una empresa y pulsa Revisar. Si la vista de SIGER sigue correspondiendo al criterio y las filas almacenadas, navega directamente a la página de esa empresa, sin repetir la búsqueda. Si otra consulta reemplazó la vista o cambió la sesión, será necesario restaurarla una vez antes de revisar. Se vuelve a localizar la fila por FME, razón social y oficina. Si SIGER indica que requiere pago, se conserva la coincidencia y se muestra la restricción; no se pulsa el botón de pago ni se solicita el contenido restringido.
+4. En una ficha pública se muestran los campos generales tan pronto como llegan y los socios aparecen progresivamente, con indicación de que todavía no se completó el listado. Las fichas no se consultan masivamente por adelantado. Ver socios permite filtrar nombres, apellidos y RFC que el portal muestre. RFC vacío no equivale a inexistencia; una coincidencia de nombre no confirma identidad. CURP y fecha de nacimiento se excluyen. Los campos complementarios de socios están disponibles en la descripción emergente de la fila. Los actos y PDF no se descargan en esta versión.
 5. Regresar vuelve al listado local. Las fichas y empresas se conservan en memoria durante la sesión; Actualizar repite el criterio y descarta el caché de sus fichas. Las capturas se guardan en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC; se consultan mediante Evidencias. No se suben a GitHub ni se modifica el Excel actual.
 6. No manipules la ventana SIGER mientras se recuperan detalles. Si caduca la sesión, reconecta manualmente. Cancelar espera a que finalice la operación en curso. No se modifican Nómina APF, CAPTCHA, permisos, límites del portal ni el flujo de compilación.
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from rpc_detalles import (TABLA, SOCIOS, RpcError, leer_paginador, convertir_filas,
-                          recorrer, revisar, PAGO, REVISAR)
+                          recorrer, revisar, listar, vista_coincide, PAGO, REVISAR)
 
 EMP_HEADER = ["", "FME", "Nombre/Razón Social", "Oficina Registral"]
 SOC_HEADER = ["Estatus", "Nacionalidad", "Nombre", "Apellido paterno", "Apellido materno",
@@ -77,6 +77,45 @@ class RpcTests(unittest.TestCase):
         with patch("rpc_detalles.leer_tabla", return_value=((1, 1, 0), {"header": EMP_HEADER, "rows": []})):
             with self.assertRaises(RpcError):
                 recorrer(MagicMock(), TABLA, cancelar, lambda _: None)
+
+
+    def test_listar_con_cantidad_no_repite_busqueda(self):
+        frame = MagicMock()
+        filas = [{"fme": "1", "razon": "EMPRESA", "oficina": "OFICINA", "pagina": 1}]
+        with patch("rpc_detalles.buscar") as buscar, \
+             patch("rpc_detalles.carpeta_evidencias"), \
+             patch("rpc_detalles.recorrer", return_value=(filas, ["captura.png"])):
+            lista = listar(frame, {}, threading.Event(), lambda _: None, cantidad=1)
+        buscar.assert_not_called()
+        self.assertEqual(lista["empresas"], filas)
+
+    def test_revisar_vista_activa_no_repite_busqueda(self):
+        frame = MagicMock()
+        empresa = {"fme": "1", "razon": "EMPRESA PRUEBA", "oficina": "OFICINA", "pagina": 1}
+        with patch("rpc_detalles.buscar") as buscar, patch("rpc_detalles.seleccionar") as seleccionar, \
+             patch("rpc_detalles.visible", side_effect=lambda _, k: k == PAGO):
+            resultado = revisar(frame, {}, empresa, threading.Event(), lambda _: None, reutilizar=True)
+        buscar.assert_not_called()
+        seleccionar.assert_called_once()
+        self.assertEqual(resultado["estado"], "RESTRINGIDA")
+
+    def test_vista_reutilizable_solo_si_coinciden_criterios_y_filas(self):
+        frame = MagicMock()
+        criterio = {"razon": "", "nombre": "", "paterno": "", "materno": ""}
+        fila = {"fme": "1", "razon": "EMPRESA", "oficina": "OFICINA", "pagina": 1}
+        lista = {"total": 1, "empresas": [fila]}
+        control = MagicMock()
+        control.count.return_value = 1
+        control.input_value.return_value = ""
+        data = {"header": EMP_HEADER, "rows": [["", "1", "EMPRESA", "OFICINA"]]}
+        with patch("rpc_detalles.validar_origen"), patch("rpc_detalles.por_id", return_value=control), \
+             patch("rpc_detalles.visible", side_effect=lambda _, k: k == TABLA), \
+             patch("rpc_detalles.leer_tabla", return_value=((1, 1, 1), data)):
+            self.assertTrue(vista_coincide(frame, criterio, lista))
+            lista["empresas"][0]["fme"] = "2"
+            self.assertFalse(vista_coincide(frame, criterio, lista))
+            control.input_value.return_value = "OTRO CRITERIO"
+            self.assertFalse(vista_coincide(frame, criterio, lista))
 
 
 @unittest.skipUnless(os.getenv("RPC_BROWSER_TEST") == "1", "Integración Chromium opcional")
