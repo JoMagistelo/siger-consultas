@@ -281,7 +281,6 @@ class Navegador(threading.Thread):
                         # No ejecutar junto con el lote ni cambiar el motor rápido.
                         from rpc_detalles import listar, revisar
                         solicitud = datos['solicitud']
-                        self.cancelar.clear()
                         try:
                             contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
                             pagina = self.localizar(contextos)
