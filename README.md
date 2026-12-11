@@ -1,6 +1,6 @@
-# Sistema de Consultas de Información · v1.2.1
+# Sistema de Consultas de Información · v1.2.2
 
-## Interfaz Flet DGEC · 1.2.1
+## Interfaz Flet DGEC · 1.2.2
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
@@ -53,7 +53,7 @@ Solo se intenta registrar estructura de tablas, controles, encabezados de una li
 
 `VALIDAR.bat` ejecuta las pruebas unitarias sin contactar SIGER. `VALIDAR.bat --browser` añade una prueba sintética de la estructura y privacidad con Chromium instalado. No modifica el motor de consultas ni la versión de la aplicación.
 
-## Extracción inteligente del RPC (1.2.1)
+## Extracción inteligente del RPC (1.2.2)
 
 1. Conecta Chrome y pulsa **Consultar lista**. El selector de extracción permite elegir solo empresas y evidencias (0), extracción automática hasta 1, 5, 10, 20 o 30 coincidencias, o **Todas las fichas públicas (predeterminado)**. El botón beta de conteo paralelo se retiró de Flet.
 2. Por cada criterio, se recupera el listado completo de empresas y sus capturas. Si el total está dentro del umbral elegido, el mismo trabajador consulta las fichas públicas y los socios de manera secuencial, reutilizando la vista comprobada. Cuando se supera el umbral, la revisión de fichas queda bajo demanda. No se pulsa el botón de pago.
@@ -64,6 +64,12 @@ Solo se intenta registrar estructura de tablas, controles, encabezados de una li
 7. La extracción inicial puede tardar más cuando existen muchas fichas o páginas de socios. La velocidad depende del portal. Las fichas restringidas, los errores y los resultados incompletos se diferencian; no se reintentan indefinidamente. No se cambia Nómina APF, el formato del Excel, los permisos ni el procedimiento de autenticación.
 
 Validar con `VALIDAR.bat` y opcionalmente `VALIDAR.bat --browser` si Chromium está instalado. Probar con una consulta autorizada de pocas coincidencias, revisar los socios durante el lote y cerrar Chrome tras terminar. Probar también un resultado de 57 empresas: con la opción predeterminada intentará recuperar todas las fichas públicas; selecciona Hasta 10 empresas si prefieres revisión bajo demanda. Comprobar copia de imagen en Word y descarga PNG. La validación real del portal permanece pendiente.
+
+### Rendimiento de socios
+
+Se intenta utilizar un selector de tamaño de página visible y habilitado del propio paginador PrimeFaces de socios, si lo ofrece. Se elige la menor opción suficiente para el total o la mayor opción disponible (hasta 10 000); no se cambian parámetros ocultos ni se inventan tamaños de solicitud. Si el control no existe, la extracción conserva la paginación normal. Se leen tabla y paginador juntos y se comprueba el total antes de declarar la lectura completa. En la vista de socios se muestran páginas recorridas, POST AJAX observados durante la navegación de socios (no incluye abrir la ficha o el modal) y segundos. Estos contadores son locales a la sesión; no se guardan URLs, respuestas ni parámetros de red. La etiqueta Restringida se distingue con negritas y tono ocre.
+
+No se ha confirmado que el servidor envíe toda la lista en una sola respuesta; no se promete que la extracción sea más rápida si SIGER limita el tamaño de página. Si el cambio de tamaño no se confirma, se conserva la primera página recuperada como parcial y se indica el error, en vez de mezclar páginas.
 
 ## Seguridad y límites
 
