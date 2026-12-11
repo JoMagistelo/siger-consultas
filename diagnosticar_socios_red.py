@@ -1,6 +1,5 @@
 """Diagnóstico manual de dos acciones de SIGER; solo métricas, nunca registros."""
 import json
-import time
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 
@@ -82,7 +81,7 @@ def main():
                 def iniciar(req):
                     try:
                         if permitido(req.url) and req.method == "POST" and req.resource_type in ("xhr", "fetch"):
-                            inicios[req] = time.monotonic()
+                            inicios[req] = True
                     except Exception:
                         pass
 
@@ -90,7 +89,13 @@ def main():
                     inicio = inicios.pop(req, None)
                     if inicio is None:
                         return
-                    muestra = {"ms": round((time.monotonic() - inicio) * 1000)}
+                    muestra = {}
+                    # Usar la duración del navegador: input() puede diferir la entrega de eventos.
+                    try:
+                        duracion = req.timing.get("responseEnd", -1)
+                        muestra["ms"] = round(duracion) if duracion >= 0 else None
+                    except Exception:
+                        muestra["ms"] = None
                     try:
                         resp = req.response()
                         muestra["http"] = resp.status
