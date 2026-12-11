@@ -222,8 +222,77 @@ def capturar_evidencia(frame, tabla, archivo):
                         scale="css")
 
 
-def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None):
-    (actual, paginas, total), data = leer_tabla(frame, tabla)
+def ampliar_pagina_socios(frame, estado, data, cancelar, fase):
+    """Utilizar exclusivamente el tamaño de página que ofrezca el propio portal.
+
+    No alterar parámetros JSF, tamaños ocultos ni límites del servidor.
+    Si no hay un selector público, mantener la paginación normal.
+    """
+    actual, paginas, total = estado
+    if actual != 1 or paginas <= 1 or total <= len(data["rows"]):
+        return estado, data
+    comprobar(cancelar)
+    validar_origen(frame)
+    selector = por_id(frame, SOCIOS).locator("select.ui-paginator-rpp-options:visible")
+    if selector.count() != 1 or not selector.is_enabled():
+        return estado, data
+    opciones = selector.evaluate(r"""el => [...el.options]
+        .filter(o => !o.disabled && !o.hidden && /^\d+$/.test(o.value))
+        .map(o => ({value:o.value, size:Number(o.value)}))""")
+    mayores = [o for o in opciones if len(data["rows"]) < o["size"] <= 10000]
+    if not mayores:
+        return estado, data
+    suficientes = [o for o in mayores if o["size"] >= total]
+    elegida = min(suficientes, key=lambda o: o["size"]) if suficientes else max(mayores, key=lambda o: o["size"])
+    fase(f"SIGER permite {elegida['size']} socios por página; ampliando la vista…")
+    selector.select_option(value=elegida["value"], timeout=10000)
+    def ampliada():
+        try:
+            nuevo, contenido = leer_tabla(frame, SOCIOS)
+            if (nuevo[0] == 1 and nuevo[2] == total and nuevo[1] < paginas
+                    and len(contenido["rows"]) == min(total, elegida["size"])):
+                return nuevo, contenido
+        except Exception:
+            pass
+        return None
+    return esperar(frame.page, ampliada, cancelar,
+                   "SIGER no confirmó el nuevo tamaño de página de socios.", 15000)
+
+
+def recorrer_socios(frame, cancelar, fase, avance=None):
+    """Medir la navegación real sin registrar URLs, parámetros ni respuestas."""
+    inicio = time.monotonic()
+    posts = 0
+
+    def contar(request):
+        nonlocal posts
+        try:
+            p = urlsplit(request.url)
+            if (request.method == "POST" and p.scheme == "https"
+                    and p.hostname == "rpc.economia.gob.mx"
+                    and request.resource_type in ("xhr", "fetch")):
+                posts += 1
+        except Exception:
+            pass
+
+    page = frame.page
+    page.on("request", contar)
+    try:
+        estado, data = leer_tabla(frame, SOCIOS)
+        estado, data = ampliar_pagina_socios(frame, estado, data, cancelar, fase)
+        socios, _ = recorrer(frame, SOCIOS, cancelar, fase, avance=avance,
+                             inicial=(estado, data))
+        metricas = {"paginas": estado[1], "post_ajax": posts,
+                    "segundos": round(time.monotonic() - inicio, 1)}
+        fase(f"Socios: {len(socios)} registros · {metricas['paginas']} páginas · "
+             f"{posts} POST AJAX observados · {metricas['segundos']} s")
+        return socios, metricas
+    finally:
+        page.remove_listener("request", contar)
+
+
+def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None):
+    (actual, paginas, total), data = inicial if inicial is not None else leer_tabla(frame, tabla)
     if actual != 1:
         raise RpcError("La extracción debe comenzar en la primera página.")
     filas, evidencias = [], []
@@ -473,7 +542,8 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                 resultado["socios_total"] = total
                 if avance is not None:
                     avance(dict(resultado))
-            socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales)
+            socios, metricas = recorrer_socios(modal, cancelar, fase, avance=socios_parciales)
+            resultado["metricas_socios"] = metricas
             resultado["socios"] = socios
             resultado["socios_estado"] = "COMPLETA"
         except Exception as exc:
