@@ -198,6 +198,13 @@ class TestMigration(unittest.TestCase):
         action, datos = siger.comandos.get_nowait()
         self.assertEqual(action, "rpc_revisar")
         self.assertEqual(datos["empresa"]["fme"], "001")
+        siger.avisos.put(("rpc_parcial", {"solicitud": datos["solicitud"],
+                         "detalle": {"estado": "PUBLICA", "datos": {"FME": "001"},
+                                     "socios": [], "socios_estado": "CARGANDO", "mensaje": ""}}))
+        siger.drain()
+        self.assertTrue(siger.rpc.busy)
+        self.assertEqual(siger.rpc.view, "ficha")
+        self.assertEqual(siger.rpc.ficha["datos"]["FME"], "001")
         siger.avisos.put(("rpc_resultado", {"solicitud": datos["solicitud"], "accion": action,
                          "detalle": {"estado": "PUBLICA", "datos": {"FME": "001"},
                                      "socios": [{"nombre": "SOCIO FICTICIO", "paterno": "PRUEBA",
