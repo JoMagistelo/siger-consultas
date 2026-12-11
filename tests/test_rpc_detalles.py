@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from rpc_detalles import (TABLA, SOCIOS, RpcError, leer_paginador, convertir_filas,
-                          recorrer, revisar, listar, vista_coincide, PAGO, REVISAR)
+                          recorrer, revisar, listar, vista_coincide, PAGO, REVISAR,
+                          extraccion_automatica, precargar_fichas, capturar_evidencia)
 
 EMP_HEADER = ["", "FME", "Nombre/Razón Social", "Oficina Registral"]
 SOC_HEADER = ["Estatus", "Nacionalidad", "Nombre", "Apellido paterno", "Apellido materno",
@@ -47,7 +48,8 @@ class RpcTests(unittest.TestCase):
         d2 = {"header": EMP_HEADER, "rows": [["", "2", "EMPRESA B", "OFICINA"]]}
         with tempfile.TemporaryDirectory() as tmp, \
              patch("rpc_detalles.leer_tabla", return_value=((1, 2, 2), d1)), \
-             patch("rpc_detalles.siguiente", return_value=((2, 2, 2), d2)):
+             patch("rpc_detalles.siguiente", return_value=((2, 2, 2), d2)), \
+             patch("rpc_detalles.validar_origen"):
             filas, evidencias = recorrer(frame, TABLA, threading.Event(), lambda _: None, Path(tmp))
         self.assertEqual([r["pagina"] for r in filas], [1, 2])
         self.assertEqual(len(evidencias), 2)
@@ -116,6 +118,57 @@ class RpcTests(unittest.TestCase):
             self.assertFalse(vista_coincide(frame, criterio, lista))
             control.input_value.return_value = "OTRO CRITERIO"
             self.assertFalse(vista_coincide(frame, criterio, lista))
+
+
+    def test_umbral_inclusivo_y_modos(self):
+        for total, limite, esperado in ((0, 10, False), (1, 10, True),
+                (10, 10, True), (11, 10, False), (57, 0, False), (57, None, True)):
+            self.assertEqual(extraccion_automatica(total, limite), esperado)
+        with self.assertRaises(ValueError):
+            extraccion_automatica(1, 31)
+
+    def test_precarga_reutiliza_y_publica_cada_ficha(self):
+        empresas = [{"fme": str(i), "razon": "EMPRESA", "oficina": "OFICINA", "pagina": 1}
+                    for i in (1, 2, 3)]
+        lista = {"empresas": empresas, "total": 3}
+        frame = MagicMock()
+        publicados = []
+        restringida = {"estado": "RESTRINGIDA", "datos": {}, "socios": []}
+        publica = {"estado": "PUBLICA", "datos": {}, "socios": [], "socios_estado": "COMPLETA"}
+        with patch("rpc_detalles.vista_coincide", return_value=True), \
+             patch("rpc_detalles.revisar", side_effect=[restringida, RpcError("Error ficticio"), publica]) as revisar:
+            precargar_fichas(lambda: frame, {}, lista, threading.Event(), lambda _: None,
+                             lambda empresa, ficha: publicados.append((empresa["fme"], ficha)))
+        self.assertEqual([f for f, _ in publicados], ["1", "2", "3"])
+        self.assertEqual([d["estado"] for _, d in publicados], ["RESTRINGIDA", "ERROR", "PUBLICA"])
+        self.assertTrue(all(c.kwargs["reutilizar"] for c in revisar.call_args_list))
+
+    def test_precarga_conserva_parcial_y_respeta_cancelacion(self):
+        empresa = {"fme": "1", "razon": "EMPRESA", "oficina": "OFICINA", "pagina": 1}
+        lista = {"empresas": [empresa, dict(empresa, fme="2")], "total": 2}
+        cancelar = threading.Event()
+        publicados = []
+        def interrumpir(*args, **kwargs):
+            kwargs["avance"]({"estado": "PUBLICA", "datos": {"FME": "1"},
+                              "socios": [{"nombre": "SOCIO FICTICIO"}], "socios_estado": "CARGANDO"})
+            cancelar.set()
+            raise RpcError("Cancelado")
+        with patch("rpc_detalles.vista_coincide", return_value=True), \
+             patch("rpc_detalles.revisar", side_effect=interrumpir) as revisar:
+            precargar_fichas(lambda: MagicMock(), {}, lista, cancelar, lambda _: None,
+                             lambda e, f: publicados.append((e["fme"], f)))
+        self.assertEqual(revisar.call_count, 1)
+        self.assertEqual(publicados[-1][1]["socios_estado"], "INCOMPLETA")
+        self.assertEqual(len(publicados[-1][1]["socios"]), 1)
+
+    def test_evidencia_del_elemento_sin_redimensionar_archivo(self):
+        frame = MagicMock()
+        with patch("rpc_detalles.validar_origen"):
+            capturar_evidencia(frame, TABLA, Path("prueba.png"))
+        elemento = frame.locator.return_value
+        elemento.scroll_into_view_if_needed.assert_called_once()
+        elemento.screenshot.assert_called_once_with(path="prueba.png", timeout=15000,
+                                                    animations="disabled", scale="css")
 
 
 @unittest.skipUnless(os.getenv("RPC_BROWSER_TEST") == "1", "Integración Chromium opcional")
