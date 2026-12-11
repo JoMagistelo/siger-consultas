@@ -284,12 +284,14 @@ def buscar(frame, criterios, cancelar, fase):
       }
     }""", TABLA)
     # Usar el clic nativo para que PrimeFaces aplique su propia respuesta y ViewState.
+    fase("Esperando respuesta de la búsqueda de SIGER…")
     with frame.page.expect_response(respuesta_busqueda, timeout=TIMEOUT) as evento:
         por_id(frame, BUSCAR).click(timeout=10000)
     respuesta = evento.value
     if respuesta.status != 200:
         raise RpcError(f"El RPC respondió HTTP {respuesta.status}.")
     cantidad, _ = analizar_xml(respuesta.text())
+    fase(f"SIGER respondió: {cantidad} coincidencias. Verificando tabla…")
     def preparada():
         try:
             estado, data = leer_tabla(frame, TABLA)
@@ -504,7 +506,10 @@ def vista_coincide(frame, criterios, lista):
         for campo, valor in (("rsocial", criterios["razon"]), ("nombre", criterios["nombre"]),
                              ("apellido_paterno", criterios["paterno"]), ("apellido_materno", criterios["materno"])):
             control = por_id(frame, "formValores:" + campo)
-            if control.count() != 1 or normal(control.input_value(timeout=2000)) != normal(valor):
+            cantidad = control.count()
+            if cantidad == 0 and not valor.strip():
+                continue
+            if cantidad != 1 or normal(control.input_value(timeout=2000)) != normal(valor):
                 return False
         estado, data = leer_tabla(frame, TABLA)
         actual, _, total = estado
