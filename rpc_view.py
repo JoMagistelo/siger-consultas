@@ -28,6 +28,7 @@ class RpcView:
         self.empresa = None
         self.ficha = None
         self.cache = {}
+        self.errores_precarga = {}
         self.fichas = {}
         self.evidence_index = 0
         self.view = "empresas"
@@ -50,8 +51,19 @@ class RpcView:
                                      content=self.body, actions=[])
         self.render("empresas")
         self.page.show_dialog(self.dialog)
-        if record.estado == "ENCONTRADO" and not self.panel.running and self.lista is None:
-            self.request("rpc_listar")
+        # Abrir siempre desde memoria. No enviar una búsqueda al hacer doble clic.
+
+    def precargar(self, criterios, detalle=None, error=None):
+        key = tuple(criterios.items())
+        self.cache.pop(key, None)
+        self.errores_precarga.pop(key, None)
+        for ficha in list(self.fichas):
+            if ficha[0] == key:
+                self.fichas.pop(ficha)
+        if detalle is not None:
+            self.cache[key] = detalle
+        elif error:
+            self.errores_precarga[key] = error
 
     async def close(self, e):
         if self.busy:
@@ -109,7 +121,7 @@ class RpcView:
     async def choose(self, empresa, e):
         self.empresa = empresa
         self.fill_empresas(self.search.value or "")
-        self.review.disabled = False
+        self.review.disabled = self.panel.running
         self.page.update()
 
     async def review_company(self, e):
@@ -200,10 +212,10 @@ class RpcView:
         elif view == "empresas":
             if record.estado != "ENCONTRADO":
                 content.append(ft.Text("No hay coincidencias registrales disponibles para revisar.", size=11))
-            elif self.panel.running:
-                content.append(ft.Text("Finaliza el lote antes de consultar detalles de empresas.", size=11))
             elif self.lista is None:
-                content.append(ft.Text("Se recuperarán las páginas de coincidencias y sus evidencias.", size=11))
+                content.append(ft.Text(self.errores_precarga.get(self.key, "Este resultado solo tiene el conteo. Consulta con detalles para recuperar las empresas."), size=11))
+                if not self.panel.running:
+                    actions.insert(0, ui.button("Recuperar empresas", self.update_list))
             else:
                 content.append(ft.Text(f"{self.lista['total']} coincidencias recuperadas · "
                                        f"{len(self.lista['evidencias'])} evidencias originales", size=12))
@@ -214,8 +226,8 @@ class RpcView:
                 self.rows = ft.ListView(expand=True, spacing=2)
                 content.extend([self.search, ui.table_header(EMP_COLS), self.rows])
                 self.fill_empresas("")
-                self.review = ui.button("Revisar", self.review_company, disabled=self.empresa is None)
-                actions = [ft.OutlinedButton(content="Actualizar", on_click=self.update_list),
+                self.review = ui.button("Revisar", self.review_company, disabled=self.empresa is None or self.panel.running)
+                actions = [ft.OutlinedButton(content="Actualizar", on_click=self.update_list, disabled=self.panel.running),
                            ft.OutlinedButton(content="Evidencias", on_click=self.show_evidences,
                                              disabled=not self.lista["evidencias"]),
                            self.review, *actions]
