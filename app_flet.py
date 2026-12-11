@@ -14,6 +14,7 @@ import flet as ft
 from core import Consulta, aplicar_edicion, exportar_excel, fecha_actual, preparar, reconciliar_entradas
 from nomina import Resultado, ejecutar_lote, exportar_nomina, normalizar, preparar_nombres
 import dgec_ui as ui
+from rpc_view import RpcView
 
 PAGE_SIZE = 80
 FILTERS = (
@@ -204,6 +205,7 @@ class SigerPanel(Panel):
         self.avisos, self.comandos = queue.Queue(), queue.Queue()
         self.motor = worker_class(self.avisos, self.comandos)
         self.connected = False
+        self.rpc = RpcView(self)
         self.session = ft.Text("DESCONECTADA", size=11, weight=ft.FontWeight.BOLD,
                                color=ft.Colors.ON_SURFACE_VARIANT)
         self.session_light = ft.Container(width=13, height=13, bgcolor="#9CA3AF", border_radius=10,
@@ -258,23 +260,11 @@ class SigerPanel(Panel):
         return ft.GestureDetector(content=row, on_double_tap=partial(self.details, i))
 
     async def details(self, i, e):
-        if not 0 <= i < len(self.records):
-            return
-        r = self.records[i]
-        self.page.show_dialog(ft.AlertDialog(
-            modal=True, title=ft.Text("Detalles del registro", size=15, weight=ft.FontWeight.BOLD),
-            content=ft.Column([
-                ft.Text(r.original, size=12, weight=ft.FontWeight.BOLD, selectable=True),
-                ft.Text(f"Resultado: {r.estado} · Registros: {r.registros if r.registros is not None else '—'}", size=11),
-                ft.Divider(),
-                ft.Container(ft.Text("La extracción de fichas detalladas del Registro Público de Comercio "
-                                     "se incorporará en una siguiente versión.", size=11,
-                                     color=ft.Colors.ON_SURFACE_VARIANT), bgcolor=ui.CREAM, padding=12, border_radius=6),
-            ], tight=True, width=520),
-            actions=[ui.button("Cerrar", lambda e: self.page.pop_dialog())]))
+        if 0 <= i < len(self.records):
+            self.rpc.open(self.records[i])
 
     async def edit(self, i, e):
-        if self.running or not 0 <= i < len(self.records):
+        if self.running or self.rpc.busy or not 0 <= i < len(self.records):
             return
         record = self.records[i]
         fields = [("original", "Entrada / razón social")]
@@ -322,7 +312,7 @@ class SigerPanel(Panel):
         self.start_batch("consultar_paralelo")
 
     def start_batch(self, mode):
-        if self.running:
+        if self.running or self.rpc.busy:
             return
         self.prepare()
         pending = pending_siger(self.records)
@@ -366,7 +356,9 @@ class SigerPanel(Panel):
             except queue.Empty:
                 break
             dirty = True
-            if kind == "estado":
+            if kind in ("rpc_fase", "rpc_resultado", "rpc_error"):
+                self.rpc.event(kind, data)
+            elif kind == "estado":
                 value = data["valor"]
                 self.connected = value in ("ACTIVA", "CONSULTANDO")
                 self.session.value = "CONECTADA" if self.connected else value
@@ -392,6 +384,9 @@ class SigerPanel(Panel):
                     self.status.value = f"{r.original}: {r.estado}"
             elif kind == "fin":
                 self.finish()
+        if self.rpc.busy and not self.motor.is_alive():
+            self.rpc.event("rpc_error", {"solicitud": self.rpc.pending, "texto": "El motor de Chrome se cerró."})
+            dirty = True
         if self.running and not self.motor.is_alive():
             self.finish()
             self.status.value = "El motor del navegador se cerró. Reinicia la aplicación."
@@ -631,7 +626,7 @@ def main(page, worker_class):
     async def close_window(e):
         if e.type != ft.WindowEventType.CLOSE or closing:
             return
-        if siger.running or nomina.running:
+        if siger.running or siger.rpc.busy or nomina.running:
             async def confirm(e):
                 page.pop_dialog()
                 await close()
