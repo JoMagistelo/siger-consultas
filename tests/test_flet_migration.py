@@ -130,7 +130,7 @@ class TestMigration(unittest.TestCase):
             siger.drain()
             self.assertEqual(siger.session_light.bgcolor, color)
             self.assertEqual(siger.connected, connected)
-        self.assertEqual(VERSION, "1.2.1")
+        self.assertEqual(VERSION, "1.2.2")
 
     def test_filtered_pagination(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -363,6 +363,14 @@ class TestMigration(unittest.TestCase):
             guardar_png_original(png2, png2)
             self.assertEqual(png2.read_bytes(), b"PNG_FICTICIO_2")
             self.assertTrue(siger.comandos.empty())
+
+    def test_rpc_restringida_resaltada(self):
+        from rpc_view import RpcView
+        import flet as ft
+        celda = RpcView.celda_disponibilidad({"estado": "RESTRINGIDA"})
+        self.assertEqual(celda.content.value, "Restringida")
+        self.assertEqual(celda.content.weight, ft.FontWeight.BOLD)
+        self.assertEqual(celda.content.color, "#956521")
 
 
 if __name__ == "__main__":
