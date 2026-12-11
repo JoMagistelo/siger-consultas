@@ -103,11 +103,29 @@ JS_ESTRUCTURA = r"""
     return {...description(el), label:label(el.textContent), for_id:forId,
       controls:nearby.filter(x => x.type !== 'password' && x.type !== 'hidden').map(description)};
   });
+  // Extraer únicamente referencias estructurales de llamadas PrimeFaces declaradas.
+  // No guardar atributos JS, parámetros, cuerpos de solicitudes ni ViewState.
+  const ajax = el => {
+    const raw = el.getAttribute('onclick') || '';
+    if (!/PrimeFaces\.(ab|ajax\.Request\.handle)\s*\(/.test(raw)) return null;
+    const out = {};
+    for (const [key, name] of [['s','source'],['p','process'],['u','update']]) {
+      const re = new RegExp("(?:\\{|,)\\s*" + key + "\\s*:\\s*(['\"])(.*?)\\1");
+      const match = raw.match(re);
+      if (match) {
+        const ids = match[2].split(/\s+/).filter(Boolean).map(x =>
+          /^@(this|form|all|none)$/.test(x) ? x : ident(x)).filter(Boolean);
+        if (ids.length) out[name] = ids;
+      }
+    }
+    return Object.keys(out).length ? out : null;
+  };
   const controls = nodes(document,'button,a,input[type=button],input[type=submit],[role=button]',450)
     .filter(visible).map(el => ({...description(el),
       label:label(el.textContent) || label(el.getAttribute('aria-label')) || label(el.getAttribute('title')),
       // Known input-button labels only; never read editable input values.
       button_label:el.tagName === 'INPUT' ? label(el.getAttribute('value')) : null,
+      ajax_components:ajax(el),
       disabled:el.disabled === true || el.classList.contains('ui-state-disabled')
     })).filter(el => el.id || el.label || el.button_label || el.classes.length);
   const dialogs = nodes(document,'.ui-dialog,[role=dialog]',30).filter(visible).map(el => ({
@@ -116,7 +134,13 @@ JS_ESTRUCTURA = r"""
     flags: {payment:/\b(pago|pagar|derechos|tarifa|costo)\b/i.test(el.textContent),
       restricted:/no disponible|restringid[ao]|no autorizad[ao]/i.test(el.textContent)}
   }));
-  return {tables, fields, controls, dialogs};
+  const messages = nodes(document,'.ui-messages,.ui-message,.ui-growl,.ui-datatable-empty-message,[role=alert]',30)
+    .filter(visible).map(el => ({...description(el),
+      flags:{payment:/\b(pago|pagar|derechos|tarifa|costo)\b/i.test(el.textContent),
+        restricted:/no disponible|restringid[ao]|no autorizad[ao]/i.test(el.textContent),
+        empty:/no hay registros|sin resultados|no se encontraron registros|no records found/i.test(el.textContent)}
+    }));
+  return {tables, fields, controls, dialogs, messages};
 }
 """
 
@@ -142,7 +166,7 @@ def capturar(contexto):
                 if frame.locator("input[type=password]:visible").count():
                     continue
                 estructura = frame.evaluate(JS_ESTRUCTURA)
-                if estructura["tables"] or estructura["fields"] or estructura["dialogs"]:
+                if any(estructura.get(k) for k in ("tables", "fields", "dialogs", "messages")):
                     frames.append(estructura)
             except Exception:
                 # No serializar excepciones Playwright: pueden contener información sensible.
