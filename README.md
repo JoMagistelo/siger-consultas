@@ -41,6 +41,18 @@ Para iniciar **deliberadamente** un Chrome depurable con perfil aislado (opciona
 
 Chrome moderno no admite depuración remota del perfil predeterminado. No expongas el puerto 9222 fuera de tu equipo.
 
+## Diagnóstico estructural RPC (desarrollo)
+
+Ejecutar `DIAGNOSTICAR_RPC.bat` desde Windows con el entorno virtual instalado. Abre un navegador aislado y temporal; no reutiliza el perfil de Chrome ni la sesión de la aplicación. Iniciar sesión y resolver CAPTCHA manualmente, si corresponde.
+
+La terminal indica el paso que debes realizar en la ventana del navegador. Cuando esté visible la pantalla solicitada, regresa a la terminal y pulsa Enter. Pulsa S para omitir un paso (por ejemplo, ficha restringida si no conoces una) o Q para finalizar y guardar lo capturado. No es necesario usar F12.
+
+El informe se guarda en `%LOCALAPPDATA%\SIGERConsultas\Diagnostico\rpc_estructura.json` (la ruta exacta se imprime al terminar). No se guarda en Git ni se transmite automáticamente. El siguiente recorrido reemplaza ese archivo.
+
+Solo se intenta registrar estructura de tablas, controles, encabezados de una lista permitida, paginadores, referencias de componentes PrimeFaces declaradas y banderas de avisos. No se capturan valores de formularios, textos de las filas, HTML completo, cookies, tokens, capturas de pantalla ni tráfico de red. Los identificadores de elementos también pueden contener datos inesperados: revisar el JSON y suprimir cualquier dato sensible antes de compartirlo. No compartir perfiles, HAR, credenciales ni expedientes. La captura de una pantalla no demuestra por sí sola que se hayan identificado todos los controles.
+
+`VALIDAR.bat` ejecuta las pruebas unitarias sin contactar SIGER. `VALIDAR.bat --browser` añade una prueba sintética de la estructura y privacidad con Chromium instalado. No modifica el motor de consultas ni la versión de la aplicación.
+
 ## Seguridad y límites
 
 - El repositorio puede ser público: **nunca** publiques listas con personas reales, resultados ni datos privados. `.gitignore` excluye hojas de cálculo, CSV, TXT, perfiles, sesiones y entornos virtuales.
