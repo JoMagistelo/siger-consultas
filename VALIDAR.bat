@@ -8,6 +8,7 @@ if not exist ".venv\Scripts\python.exe" (
 set "PYTHONUTF8=1"
 set "NOMINA_BROWSER_TEST=0"
 set "RPC_BROWSER_TEST=0"
+set "RPC_BROWSER_TEST=0"
 echo === Validacion local: sintaxis y pruebas unitarias ===
 ".venv\Scripts\python.exe" -m compileall -q app.py app_flet.py dgec_ui.py core.py nomina.py nomina_ui.py diagnosticar_nomina.py diagnosticar_rpc.py tests
 if errorlevel 1 exit /b 1
