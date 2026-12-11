@@ -42,6 +42,7 @@ class RpcView:
     def open(self, record):
         if self.busy:
             return
+        self.cambio_local = False
         self.registro = record
         self.criterios = record.criterios().copy()
         self.key = tuple(self.criterios.items())
@@ -158,6 +159,8 @@ class RpcView:
             return
         self.panel.motor.cancelar.clear()
         self.pending = uuid4().hex
+        if accion == "rpc_revisar":
+            self.ficha = None
         datos = {"solicitud": self.pending, "criterios": self.criterios.copy()}
         if empresa is not None:
             datos["empresa"] = dict(empresa)
@@ -183,11 +186,17 @@ class RpcView:
             return
         if kind == "rpc_parcial":
             self.ficha = data["detalle"]
+            self.fichas[(self.key, clave_empresa(self.empresa))] = self.ficha
             self.render("socios" if self.view == "socios" else "ficha")
             return
         self.pending = None
         if kind == "rpc_error":
-            self.render("error", data["texto"])
+            if self.ficha is not None and self.empresa is not None:
+                self.ficha = dict(self.ficha, socios_estado="INCOMPLETA", mensaje=data["texto"])
+                self.fichas[(self.key, clave_empresa(self.empresa))] = self.ficha
+                self.render("ficha")
+            else:
+                self.render("error", data["texto"])
         elif data["accion"] == "rpc_listar":
             self.lista = data["detalle"]
             self.cache[self.key] = self.lista
@@ -389,7 +398,7 @@ class RpcView:
                                                      width=self.modal_width - 20, height=max(100, self.modal_height - 155)),
                                             expand=True, alignment=ft.Alignment.CENTER, bgcolor=ui.WHITE,
                                             padding=8, border_radius=5))
-                content.append(ft.Text("PNG original sin recorte ni deformación. Ábrelo para ampliar.", size=10))
+                content.append(ft.Text("PNG original · vista proporcional. Ábrelo para ampliar.", size=10))
             except OSError:
                 content.append(ft.Text("El archivo local de evidencia no está disponible.", color=ui.DANGER))
             actions = [ft.OutlinedButton(content="Regresar", on_click=self.back),
