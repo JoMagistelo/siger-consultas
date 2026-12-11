@@ -288,7 +288,9 @@ class RpcView:
         self.render("ficha")
 
     async def show_evidences(self, e):
-        self.evidence_index = 0
+        # Abrir la captura de la página de la empresa seleccionada, si existe.
+        pagina = int(self.empresa.get("pagina", 1)) if self.empresa else 1
+        self.evidence_index = max(0, min(len(self.lista["evidencias"]) - 1, pagina - 1))
         self.render("evidencias")
 
     async def move_evidence(self, delta, e):
