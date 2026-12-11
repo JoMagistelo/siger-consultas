@@ -23,3 +23,7 @@ build/
 # Informes de diagnóstico locales; no versionar aunque se copien al proyecto.
 rpc_estructura*.json
 Diagnostico/
+
+# Evidencias registrales locales, no versionar.
+EvidenciasRPC/
+rpc_estructura*.json
