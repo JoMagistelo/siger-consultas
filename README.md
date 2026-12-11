@@ -1,6 +1,6 @@
-# Sistema de Consultas de Información · v1.1.1
+# Sistema de Consultas de Información · v1.2.0
 
-## Interfaz Flet DGEC · 1.1.1
+## Interfaz Flet DGEC · 1.2.0
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
@@ -53,16 +53,17 @@ Solo se intenta registrar estructura de tablas, controles, encabezados de una li
 
 `VALIDAR.bat` ejecuta las pruebas unitarias sin contactar SIGER. `VALIDAR.bat --browser` añade una prueba sintética de la estructura y privacidad con Chromium instalado. No modifica el motor de consultas ni la versión de la aplicación.
 
-## Consulta detallada del RPC (1.1.1)
+## Extracción inteligente del RPC (1.2.0)
 
-1. Conecta Chrome y pulsa Consultar lista. Cada criterio se consulta una sola vez mediante el formulario visible y, si hay coincidencias, se recuperan las páginas de empresas y capturas en ese mismo recorrido. El tiempo inicial incluye la latencia real del servidor y sus páginas. Solo conteo · 2 a la vez (beta) conserva el motor previo para lotes en los que no se necesitan detalles.
-2. Haz doble clic en un registro ENCONTRADO: muestra la lista guardada en memoria, sin enviar una búsqueda. Si solo existe el conteo o falló la recuperación, se informa y se ofrece Recuperar empresas como acción explícita. Verifica encabezados, total y avance de página; una lectura incompleta se informa como error.
-3. Filtra por FME, razón social u oficina. Selecciona una empresa y pulsa Revisar. Si la vista de SIGER sigue correspondiendo al criterio y las filas almacenadas, navega directamente a la página de esa empresa, sin repetir la búsqueda. Si otra consulta reemplazó la vista o cambió la sesión, será necesario restaurarla una vez antes de revisar. Se vuelve a localizar la fila por FME, razón social y oficina. Si SIGER indica que requiere pago, se conserva la coincidencia y se muestra la restricción; no se pulsa el botón de pago ni se solicita el contenido restringido.
-4. En una ficha pública se muestran los campos generales tan pronto como llegan y los socios aparecen progresivamente, con indicación de que todavía no se completó el listado. Las fichas no se consultan masivamente por adelantado. Ver socios permite filtrar nombres, apellidos y RFC que el portal muestre. RFC vacío no equivale a inexistencia; una coincidencia de nombre no confirma identidad. CURP y fecha de nacimiento se excluyen. Los campos complementarios de socios están disponibles en la descripción emergente de la fila. Los actos y PDF no se descargan en esta versión.
-5. Regresar vuelve al listado local. Las fichas y empresas se conservan en memoria durante la sesión; Actualizar repite el criterio y descarta el caché de sus fichas. Las capturas se guardan en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC; se consultan mediante Evidencias. No se suben a GitHub ni se modifica el Excel actual.
-6. No manipules la ventana SIGER mientras se recuperan detalles. Si caduca la sesión, reconecta manualmente. Cancelar espera a que finalice la operación en curso. No se modifican Nómina APF, CAPTCHA, permisos, límites del portal ni el flujo de compilación.
+1. Conecta Chrome y pulsa **Consultar lista**. El selector de extracción permite elegir solo empresas y evidencias (0), extracción automática hasta 1, 5, 10 (predeterminado), 20 o 30 coincidencias, o todas las fichas públicas. La modalidad beta de solo conteo se conserva.
+2. Por cada criterio, se recupera el listado completo de empresas y sus capturas. Si el total está dentro del umbral elegido, el mismo trabajador consulta las fichas públicas y los socios de manera secuencial, reutilizando la vista comprobada. Cuando se supera el umbral, la revisión de fichas queda bajo demanda. No se pulsa el botón de pago.
+3. Los resultados y fichas se publican en memoria de sesión conforme llegan. El doble clic permite revisar los datos ya recuperados mientras el lote sigue ejecutándose. La columna Datos locales indica cuántas fichas se han resuelto, incluidas las restricciones explícitas y los casos sin acceso a socios. El modal indica el estado de cada empresa.
+4. **Ver socios** abre directamente los socios guardados de la empresa seleccionada, sin enviar solicitudes. Se pueden filtrar nombres, apellidos y RFC visibles; el filtro recorre todos los socios recuperados y la vista presenta hasta 100 filas por página. Una coincidencia de nombre no acredita identidad y un RFC vacío no equivale a inexistencia. Los datos parciales se conservan con indicación de su estado. CURP y fecha de nacimiento siguen excluidos.
+5. Cerrar Chrome no elimina los datos ya recuperados: pueden consultarse hasta cerrar la aplicación. Las fichas pendientes requieren una sesión activa; no se permite iniciar una segunda navegación concurrente mientras el trabajador está consultando. No se crea ninguna base de datos ni se persisten fichas o socios en archivos.
+6. Las evidencias se conservan como PNG originales en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC. El visor mantiene la proporción de la imagen y permite abrir el PNG en el visor local de Windows. No se envían archivos a GitHub. El tamaño y el contenido final de una captura real deben comprobarse en Windows.
+7. La extracción inicial puede tardar más cuando existen muchas fichas o páginas de socios. La velocidad depende del portal. Las fichas restringidas, los errores y los resultados incompletos se diferencian; no se reintentan indefinidamente. No se cambia Nómina APF, el formato del Excel, los permisos ni el procedimiento de autenticación.
 
-Validar con `VALIDAR.bat` y, si Chromium está instalado, `VALIDAR.bat --browser`. El recorrido real debe verificarse en Windows con una consulta autorizada; los controles de paginación se validan con su estado visible y pueden necesitar ajuste si SIGER cambia.
+Validar con `VALIDAR.bat` y opcionalmente `VALIDAR.bat --browser` si Chromium está instalado. Probar con una consulta autorizada de pocas coincidencias, revisar los socios durante el lote y cerrar Chrome tras terminar. Probar también un resultado de 57 empresas para comprobar que las fichas quedan bajo demanda con el umbral predeterminado. La validación real del portal permanece pendiente.
 
 ## Seguridad y límites
 
