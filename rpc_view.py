@@ -12,6 +12,7 @@ import dgec_ui as ui
 from rpc_detalles import normal, clave_empresa
 
 EMP_COLS = [("FME", 90), ("Nombre / Razón social", 340), ("Oficina registral", 150), ("Socios / disponibilidad", 155)]
+SOC_PAGE_SIZE = 100
 SOC_COLS = [("Nombre(s)", 130), ("Paterno", 115), ("Materno", 115),
             ("RFC", 130), ("Estatus", 90), ("Nacionalidad", 95)]
 
@@ -32,6 +33,7 @@ class RpcView:
         self.errores_precarga = {}
         self.fichas = {}
         self.evidence_index = 0
+        self.socios_offset = 0
         self.view = "empresas"
         self.cambio_local = False
 
@@ -209,8 +211,11 @@ class RpcView:
 
     async def choose(self, empresa, e):
         self.empresa = empresa
+        self.socios_offset = 0
         self.fill_empresas(self.search.value or "")
         self.review.disabled = False
+        ficha = self.fichas.get((self.key, clave_empresa(empresa)))
+        self.direct_socios.disabled = not (ficha and ficha.get("socios"))
         self.page.update()
 
     async def review_company(self, e):
@@ -232,7 +237,16 @@ class RpcView:
         self.render("empresas")
 
     async def show_partners(self, e):
+        self.socios_offset = 0
         self.render("socios")
+
+    async def show_local_partners(self, e):
+        if self.empresa is not None:
+            ficha = self.fichas.get((self.key, clave_empresa(self.empresa)))
+            if ficha and ficha.get("socios"):
+                self.ficha = ficha
+                self.socios_offset = 0
+                self.render("socios")
 
     async def show_ficha(self, e):
         self.render("ficha")
@@ -275,16 +289,25 @@ class RpcView:
         self.rows.controls = items or [ft.Text("Sin coincidencias para mostrar.", size=11)]
 
     async def search_socios(self, e):
+        self.socios_offset = 0
+        self.fill_socios(self.search.value or "")
+        self.page.update()
+
+    async def move_socios(self, delta, e):
+        self.socios_offset = max(0, self.socios_offset + delta * SOC_PAGE_SIZE)
         self.fill_socios(self.search.value or "")
         self.page.update()
 
     def fill_socios(self, query):
         needle = normal(query)
+        campos = ("nombre", "paterno", "materno", "rfc", "estatus", "nacionalidad")
+        socios = self.ficha.get("socios", [])
+        filtrados = [s for s in socios if not needle or needle in normal(" ".join(s.get(k, "") for k in campos))]
+        n = len(filtrados)
+        self.socios_offset = min(self.socios_offset, ((n - 1) // SOC_PAGE_SIZE) * SOC_PAGE_SIZE if n else 0)
+        fin = min(n, self.socios_offset + SOC_PAGE_SIZE)
         items = []
-        for socio in self.ficha.get("socios", []):
-            campos = ("nombre", "paterno", "materno", "rfc", "estatus", "nacionalidad")
-            if needle and needle not in normal(" ".join(socio.get(k, "") for k in campos)):
-                continue
+        for socio in filtrados[self.socios_offset:fin]:
             items.append(ft.Container(
                 ft.Row([ui.cell(socio.get(k, "") or "—", width)
                         for k, (_, width) in zip(campos, SOC_COLS)], spacing=0),
@@ -293,9 +316,13 @@ class RpcView:
                     ("Serie", "serie"), ("Fecha de constitución", "fecha_constitucion"),
                     ("Acciones", "acciones"), ("Total", "total"), ("Valor", "valor")))))
         self.rows.controls = items or [ft.Text("Sin socios para mostrar con ese filtro.", size=11)]
-        self.socios_count.value = f"{len(items)} de {len(self.ficha.get('socios', []))} registros"
+        self.socios_count.value = f"{n} de {len(socios)} registros"
+        if n > SOC_PAGE_SIZE:
+            self.socios_count.value += f" · Mostrando {self.socios_offset + 1}–{fin}"
         if self.ficha.get("socios_estado") != "COMPLETA" and "socios_total" in self.ficha:
             self.socios_count.value += f" recuperados · {self.ficha['socios_total']} anunciados"
+        self.socios_prev.disabled = self.socios_offset == 0
+        self.socios_next.disabled = fin >= n
 
     def render(self, view, message=""):
         anterior = self.view
@@ -344,10 +371,12 @@ class RpcView:
                 content.extend([self.search, ui.table_header(EMP_COLS), self.rows])
                 self.fill_empresas(filtro_anterior)
                 self.review = ui.button("Revisar", self.review_company, disabled=self.empresa is None)
+                ficha = self.fichas.get((self.key, clave_empresa(self.empresa))) if self.empresa else None
+                self.direct_socios = ui.button("Ver socios", self.show_local_partners, disabled=not (ficha and ficha.get("socios")))
                 actions = [ft.OutlinedButton(content="Actualizar", on_click=self.update_list, disabled=self.panel.running or not self.panel.connected),
                            ft.OutlinedButton(content="Evidencias", on_click=self.show_evidences,
                                              disabled=not self.lista["evidencias"]),
-                           self.review, *actions]
+                           self.review, self.direct_socios, *actions]
         elif view == "ficha":
             content.extend([ft.Text(self.empresa["razon"], size=14, weight=ft.FontWeight.BOLD, selectable=True),
                             ft.Text(f"FME {self.empresa['fme']} · {self.empresa['oficina']}", size=11)])
@@ -384,8 +413,10 @@ class RpcView:
             self.search = ft.TextField(value=filtro_anterior, hint_text="Filtrar por nombre, apellidos o RFC disponible", text_size=11,
                                        on_change=self.search_socios)
             self.rows = ft.ListView(expand=True, spacing=2)
-            self.socios_count = ft.Text("", size=10)
-            content.extend([self.search, self.socios_count, ui.table_header(SOC_COLS), self.rows])
+            self.socios_count = ft.Text("", size=10, expand=True)
+            self.socios_prev = ft.IconButton(icon=ft.Icons.CHEVRON_LEFT, on_click=partial(self.move_socios, -1))
+            self.socios_next = ft.IconButton(icon=ft.Icons.CHEVRON_RIGHT, on_click=partial(self.move_socios, 1))
+            content.extend([self.search, ft.Row([self.socios_count, self.socios_prev, self.socios_next]), ui.table_header(SOC_COLS), self.rows])
             self.fill_socios(filtro_anterior)
             actions.insert(0, ft.OutlinedButton(content="Ficha registral", on_click=self.show_ficha))
         elif view == "evidencias":
