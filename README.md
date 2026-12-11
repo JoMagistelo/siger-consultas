@@ -1,6 +1,6 @@
-# Sistema de Consultas de Información · v1.2.0
+# Sistema de Consultas de Información · v1.2.1
 
-## Interfaz Flet DGEC · 1.2.0
+## Interfaz Flet DGEC · 1.2.1
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
@@ -26,7 +26,7 @@ Ver [Guía de distribución portátil](GUIA_PORTABLE.md) y [paso a paso para cap
 2. Ejecuta `INICIAR.bat`.
 3. Pulsa **Conectar Chrome**, inicia sesión manualmente si hace falta (CAPTCHA incluido) y entra a **Consulta pública**. Al detectar el formulario, la luz se vuelve **verde**.
 4. Selecciona **PERSONA** o **EMPRESA**, pega una consulta por línea y observa la normalización en tiempo real.
-5. Pulsa **Consultar lista** para el modo seguro (una consulta a la vez). Opcionalmente, **Consultar 2 a la vez (beta)** intenta dos vistas independientes de JSF, con dos `ViewState` distintos y un máximo de dos solicitudes simultáneas; si SIGER no permite inicializarlas, vuelve automáticamente al modo uno a uno. **No garantiza más velocidad**, y aún requiere una prueba real con SIGER.
+5. Pulsa **Consultar lista**. El modo secuencial es el único expuesto en Flet; utiliza el selector de profundidad para decidir cuántas fichas recuperar.
 6. Pulsa **Exportar Excel** cuando termine el lote. Si hay entradas repetidas con exactamente los mismos criterios, se envía una sola consulta y se aplica el mismo resultado a todas esas filas.
 
 **Separación de nombres:** últimas dos palabras = apellidos, todas las anteriores = nombre(s). Ejemplo: `JOSE LUIS CRUZ GOMEZ` → `JOSE LUIS | CRUZ | GOMEZ`. No se adivinan apellidos compuestos: **pulsa el lápiz de la fila en Flet (doble clic en una celda en la interfaz anterior)** (entrada completa, nombre(s), paterno o materno), edita el criterio, pulsa **Enter** para aceptar o **Cancelar** para descartar (Escape en la interfaz anterior). En empresas se edita la primera columna. Cada cambio invalida el resultado anterior de esa fila, de modo que se consulta el valor efectivamente corregido. Las correcciones se conservan mientras su línea original permanezca en el área de entrada. **En búsquedas de PERSONA puedes dejar en blanco cualquiera de las tres celdas individualmente** (Nombre(s), Paterno o Materno); la aplicación enviará ese campo vacío. Debe quedar al menos un criterio con texto para evitar una consulta sin filtros. La primera columna de origen y la razón social deben tener texto. También puedes pegar `MARIA JOSE | DE LA CRUZ | GOMEZ` o ` | CRUZ | ` (tres campos separados por `|`, aunque algunos estén vacíos). La vista previa evita buscar silenciosamente con campos incorrectos.
@@ -53,24 +53,24 @@ Solo se intenta registrar estructura de tablas, controles, encabezados de una li
 
 `VALIDAR.bat` ejecuta las pruebas unitarias sin contactar SIGER. `VALIDAR.bat --browser` añade una prueba sintética de la estructura y privacidad con Chromium instalado. No modifica el motor de consultas ni la versión de la aplicación.
 
-## Extracción inteligente del RPC (1.2.0)
+## Extracción inteligente del RPC (1.2.1)
 
-1. Conecta Chrome y pulsa **Consultar lista**. El selector de extracción permite elegir solo empresas y evidencias (0), extracción automática hasta 1, 5, 10 (predeterminado), 20 o 30 coincidencias, o todas las fichas públicas. La modalidad beta de solo conteo se conserva.
+1. Conecta Chrome y pulsa **Consultar lista**. El selector de extracción permite elegir solo empresas y evidencias (0), extracción automática hasta 1, 5, 10, 20 o 30 coincidencias, o **Todas las fichas públicas (predeterminado)**. El botón beta de conteo paralelo se retiró de Flet.
 2. Por cada criterio, se recupera el listado completo de empresas y sus capturas. Si el total está dentro del umbral elegido, el mismo trabajador consulta las fichas públicas y los socios de manera secuencial, reutilizando la vista comprobada. Cuando se supera el umbral, la revisión de fichas queda bajo demanda. No se pulsa el botón de pago.
 3. Los resultados y fichas se publican en memoria de sesión conforme llegan. El doble clic permite revisar los datos ya recuperados mientras el lote sigue ejecutándose. La columna Datos locales indica cuántas fichas se han resuelto, incluidas las restricciones explícitas y los casos sin acceso a socios. El modal indica el estado de cada empresa.
-4. **Ver socios** abre directamente los socios guardados de la empresa seleccionada, sin enviar solicitudes. Se pueden filtrar nombres, apellidos y RFC visibles; el filtro recorre todos los socios recuperados y la vista presenta hasta 100 filas por página. Una coincidencia de nombre no acredita identidad y un RFC vacío no equivale a inexistencia. Los datos parciales se conservan con indicación de su estado. CURP y fecha de nacimiento siguen excluidos.
+4. **Ver socios** abre directamente los socios guardados de la empresa seleccionada, sin enviar solicitudes. **Ver detalle de la empresa** abre la ficha general; si todavía no existe en memoria, requiere sesión activa y trabajador libre. Se pueden filtrar nombres, apellidos y RFC visibles; el filtro recorre todos los socios recuperados y la vista presenta hasta 100 filas por página. Una coincidencia de nombre no acredita identidad y un RFC vacío no equivale a inexistencia. Los datos parciales se conservan con indicación de su estado. CURP y fecha de nacimiento siguen excluidos.
 5. Cerrar Chrome no elimina los datos ya recuperados: pueden consultarse hasta cerrar la aplicación. Las fichas pendientes requieren una sesión activa; no se permite iniciar una segunda navegación concurrente mientras el trabajador está consultando. No se crea ninguna base de datos ni se persisten fichas o socios en archivos.
-6. Las evidencias se conservan como PNG originales en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC. El visor mantiene la proporción de la imagen y permite abrir el PNG en el visor local de Windows. No se envían archivos a GitHub. El tamaño y el contenido final de una captura real deben comprobarse en Windows.
+6. Las evidencias se conservan como PNG originales en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC. **Ver evidencia** abre la captura de la página de la empresa seleccionada (o la primera página si no hay selección). El visor mantiene la proporción de la imagen, permite copiar la imagen al portapapeles de Windows mediante PowerShell local y descargar el PNG original sin reescalarlo. También permite abrirlo en el visor local. No se envían archivos a GitHub. El tamaño y el contenido final de una captura real deben comprobarse en Windows.
 7. La extracción inicial puede tardar más cuando existen muchas fichas o páginas de socios. La velocidad depende del portal. Las fichas restringidas, los errores y los resultados incompletos se diferencian; no se reintentan indefinidamente. No se cambia Nómina APF, el formato del Excel, los permisos ni el procedimiento de autenticación.
 
-Validar con `VALIDAR.bat` y opcionalmente `VALIDAR.bat --browser` si Chromium está instalado. Probar con una consulta autorizada de pocas coincidencias, revisar los socios durante el lote y cerrar Chrome tras terminar. Probar también un resultado de 57 empresas para comprobar que las fichas quedan bajo demanda con el umbral predeterminado. La validación real del portal permanece pendiente.
+Validar con `VALIDAR.bat` y opcionalmente `VALIDAR.bat --browser` si Chromium está instalado. Probar con una consulta autorizada de pocas coincidencias, revisar los socios durante el lote y cerrar Chrome tras terminar. Probar también un resultado de 57 empresas: con la opción predeterminada intentará recuperar todas las fichas públicas; selecciona Hasta 10 empresas si prefieres revisión bajo demanda. Comprobar copia de imagen en Word y descarga PNG. La validación real del portal permanece pendiente.
 
 ## Seguridad y límites
 
 - El repositorio puede ser público: **nunca** publiques listas con personas reales, resultados ni datos privados. `.gitignore` excluye hojas de cálculo, CSV, TXT, perfiles, sesiones y entornos virtuales.
 - Los resultados son `ENCONTRADO` (>0), `SIN RESULTADOS` (=0 verificado) y `ERROR` (red, login, XML, etc.). Una búsqueda por término parcial no demuestra relación societaria ni identidad.
 - No se usa una conexión directa a una base de datos ni se evita el CAPTCHA. El procesamiento de SIGER puede tardar y las búsquedas deben respetar los límites del portal.
-- **Modo beta:** no comparte un mismo `ViewState` para peticiones paralelas. Intenta abrir dos vistas de consulta separadas dentro del mismo navegador autenticado y comprueba que sus estados sean distintos; si no puede, recurre al procesamiento secuencial. Las vistas usan la misma cuenta/sesión autenticada y podrían seguir teniendo restricciones internas del servidor; no utilices la opción beta como prueba definitiva de ausencia de coincidencias sin verificar su comportamiento con consultas conocidas.
+- **Motor histórico de conteo paralelo:** permanece en el código únicamente para compatibilidad y pruebas de regresión; ya no es una opción de la interfaz Flet.
 - La luz verde indica disponibilidad del formulario de Consulta pública. Una sesión que caduca se detecta como error en las consultas.
 
 Pruebas: `python -m unittest discover -s tests -v`.

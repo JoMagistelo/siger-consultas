@@ -214,23 +214,23 @@ class SigerPanel(Panel):
                                                  tight=True), padding=6, border_radius=8, bgcolor=ui.CREAM)
         self.connect = ui.button("Conectar Chrome", self.connect_browser, icon=ft.Icons.LANGUAGE)
         self.title_row.controls.extend([self.session_badge, self.connect])
-        self.tipo = ft.Dropdown(width=144, dense=True, value="PERSONA", text_size=11,
-                                content_padding=ft.Padding.symmetric(horizontal=10, vertical=8),
-                                options=[ft.DropdownOption(key="PERSONA", text="PERSONA"), ft.DropdownOption(key="EMPRESA", text="EMPRESA")],
+        self.tipo = ft.Dropdown(width=124, dense=True, value="PERSONA", text_size=11,
+                                content_padding=ft.Padding.symmetric(horizontal=8, vertical=3),
+                                border_color="#C4CFC9", border_radius=7, filled=True, fill_color=ui.WHITE,
+                                options=[ft.DropdownOption(key="PERSONA", text="Persona"), ft.DropdownOption(key="EMPRESA", text="Empresa")],
                                 on_select=self.change_input)
         self.toolbar.width = 205
         self.toolbar.controls.insert(0, self.tipo)
         self.toolbar.controls.append(ft.Text("Doble clic: detalles · lápiz: editar", size=9,
                                               color=ft.Colors.ON_SURFACE_VARIANT))
-        self.parallel = ft.OutlinedButton(content="Solo conteo · 2 a la vez (beta)",
-                                           on_click=self.start_parallel)
-        self.actions.controls.insert(1, self.parallel)
-        self.extraccion = ft.Dropdown(width=200, dense=True, text_size=11, value="10",
-            options=[ft.DropdownOption(key="0", text="Solo empresas y evidencias"),
-                     *[ft.DropdownOption(key=str(n), text=f"Automática hasta {n} empresas") for n in (1, 5, 10, 20, 30)],
-                     ft.DropdownOption(key="all", text="Todas las fichas públicas")],
-            tooltip="Umbral de empresas por búsqueda; por encima, fichas bajo demanda.")
-        self.actions.controls.insert(2, self.extraccion)
+        self.extraccion = ft.Dropdown(width=230, dense=True, text_size=11, value="all",
+            content_padding=ft.Padding.symmetric(horizontal=9, vertical=3),
+            border_color="#C4CFC9", border_radius=7, filled=True, fill_color=ui.WHITE,
+            options=[ft.DropdownOption(key="all", text="Todas las fichas públicas"),
+                     *[ft.DropdownOption(key=str(n), text=f"Hasta {n} empresas") for n in (1, 5, 10, 20, 30)],
+                     ft.DropdownOption(key="0", text="Solo empresas y evidencias")],
+            tooltip="Profundidad de extracción. Por encima del umbral, fichas bajo demanda.")
+        self.actions.controls.insert(1, self.extraccion)
         self.input.on_change = self.change_input
         self.start.on_click = self.start_serial
         self.stop.on_click = self.stop_batch
@@ -306,7 +306,6 @@ class SigerPanel(Panel):
     def set_busy(self, busy):
         super().set_busy(busy)
         self.tipo.disabled = busy
-        self.parallel.disabled = busy
         self.extraccion.disabled = busy
         self.connect.disabled = busy
         self.connect.bgcolor = "#E5E5E5" if busy else ui.GREEN
@@ -314,9 +313,6 @@ class SigerPanel(Panel):
 
     async def start_serial(self, e):
         self.start_batch("consultar_con_detalles")
-
-    async def start_parallel(self, e):
-        self.start_batch("consultar_paralelo")
 
     def start_batch(self, mode):
         if self.running or self.rpc.busy:
@@ -336,7 +332,8 @@ class SigerPanel(Panel):
         self.motor.cancelar.clear()
         self.status.value = "Preparando consultas…"
         if mode == "consultar_con_detalles":
-            limite = None if self.extraccion.value == "all" else int(self.extraccion.value or "10")
+            opcion = self.extraccion.value or "all"
+            limite = None if opcion == "all" else int(opcion)
             self.comandos.put((mode, {"pendientes": pending, "limite": limite}))
         else:
             self.comandos.put((mode, pending))
