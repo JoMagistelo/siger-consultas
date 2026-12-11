@@ -294,6 +294,32 @@ class TestMigration(unittest.TestCase):
             _, datos = siger.comandos.get_nowait()
             self.assertEqual(datos["limite"], esperado)
 
+    def test_socios_locales_paginados_y_filtrados_sin_red(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "PERSONA FICTICIA PRUEBA"
+        siger.prepare()
+        registro = siger.records[0]
+        registro.estado = "ENCONTRADO"
+        registro.registros = 1
+        empresa = {"fme": "001", "razon": "EMPRESA FICTICIA", "oficina": "OFICINA", "pagina": 1}
+        siger.rpc.precargar(registro.criterios(), detalle={"empresas": [empresa], "evidencias": [], "total": 1})
+        socios = [{"nombre": f"SOCIO FICTICIO {i:03d}", "paterno": "PRUEBA"} for i in range(205)]
+        siger.rpc.guardar_ficha(registro.criterios(), empresa,
+                              {"estado": "PUBLICA", "datos": {"FME": "001"}, "socios": socios,
+                               "socios_estado": "COMPLETA", "mensaje": ""})
+        asyncio.run(siger.details(0, None))
+        asyncio.run(siger.rpc.choose(empresa, None))
+        asyncio.run(siger.rpc.show_local_partners(None))
+        self.assertEqual(len(siger.rpc.rows.controls), 100)
+        asyncio.run(siger.rpc.move_socios(1, None))
+        self.assertIn("101–200", siger.rpc.socios_count.value)
+        asyncio.run(siger.rpc.move_socios(1, None))
+        self.assertEqual(len(siger.rpc.rows.controls), 5)
+        siger.rpc.search.value = "204"
+        asyncio.run(siger.rpc.search_socios(None))
+        self.assertEqual(siger.rpc.socios_count.value, "1 de 205 registros")
+        self.assertTrue(siger.comandos.empty())
+
 
 if __name__ == "__main__":
     unittest.main()
