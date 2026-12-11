@@ -198,7 +198,7 @@ class Panel:
 
 class SigerPanel(Panel):
     columns = [("Entrada / Razón social", 260), ("Nombre(s)", 170), ("Paterno", 130),
-               ("Materno", 130), ("Resultado", 130), ("Núm.", 60), ("Editar", 52)]
+               ("Materno", 130), ("Resultado", 130), ("Núm.", 60), ("Datos locales", 140), ("Editar", 52)]
 
     def __init__(self, page, worker_class):
         super().__init__(page, "Consulta de personas y sociedades", self.columns, is_siger=True)
@@ -225,6 +225,12 @@ class SigerPanel(Panel):
         self.parallel = ft.OutlinedButton(content="Solo conteo · 2 a la vez (beta)",
                                            on_click=self.start_parallel)
         self.actions.controls.insert(1, self.parallel)
+        self.extraccion = ft.Dropdown(width=200, dense=True, text_size=11, value="10",
+            options=[ft.DropdownOption(key="0", text="Solo empresas y evidencias"),
+                     *[ft.DropdownOption(key=str(n), text=f"Automática hasta {n} empresas") for n in (1, 5, 10, 20, 30)],
+                     ft.DropdownOption(key="all", text="Todas las fichas públicas")],
+            tooltip="Umbral de empresas por búsqueda; por encima, fichas bajo demanda.")
+        self.actions.controls.insert(2, self.extraccion)
         self.input.on_change = self.change_input
         self.start.on_click = self.start_serial
         self.stop.on_click = self.stop_batch
@@ -251,7 +257,7 @@ class SigerPanel(Panel):
         controls = [ui.cell(getattr(r, field), width)
                     for field, (_, width) in zip(fields, self.columns)]
         controls += [ui.cell(r.estado, 130, color=ui.status_color(r.estado), tooltip=r.observacion or r.estado),
-                     ui.cell(r.registros, 60)]
+                     ui.cell(r.registros, 60), ui.cell(self.rpc.resumen(r), 140)]
         controls.append(ft.Container(ft.IconButton(icon=ft.Icons.EDIT_OUTLINED, icon_size=15,
                                                    tooltip="Editar criterios", disabled=self.running,
                                                    on_click=partial(self.edit, i)),
@@ -301,6 +307,7 @@ class SigerPanel(Panel):
         super().set_busy(busy)
         self.tipo.disabled = busy
         self.parallel.disabled = busy
+        self.extraccion.disabled = busy
         self.connect.disabled = busy
         self.connect.bgcolor = "#E5E5E5" if busy else ui.GREEN
         self.connect.color = "#777777" if busy else ui.WHITE
@@ -328,7 +335,11 @@ class SigerPanel(Panel):
         self.begin(len(pending))
         self.motor.cancelar.clear()
         self.status.value = "Preparando consultas…"
-        self.comandos.put((mode, pending))
+        if mode == "consultar_con_detalles":
+            limite = None if self.extraccion.value == "all" else int(self.extraccion.value or "10")
+            self.comandos.put((mode, {"pendientes": pending, "limite": limite}))
+        else:
+            self.comandos.put((mode, pending))
         self.refresh()
 
     async def stop_batch(self, e):
@@ -360,6 +371,8 @@ class SigerPanel(Panel):
             dirty = True
             if kind == "rpc_precargado":
                 self.rpc.precargar(data["criterios"], detalle=data["detalle"])
+            elif kind == "rpc_ficha_auto":
+                self.rpc.guardar_ficha(data["criterios"], data["empresa"], data["detalle"])
             elif kind == "rpc_precarga_error":
                 self.rpc.precargar(data["criterios"], error=data["texto"])
             elif kind in ("rpc_fase", "rpc_parcial", "rpc_resultado", "rpc_error"):
@@ -390,11 +403,13 @@ class SigerPanel(Panel):
                     self.status.value = f"{r.original}: {r.estado}"
             elif kind == "fin":
                 self.finish()
+                self.rpc.fin_lote()
         if self.rpc.busy and not self.motor.is_alive():
             self.rpc.event("rpc_error", {"solicitud": self.rpc.pending, "texto": "El motor de Chrome se cerró."})
             dirty = True
         if self.running and not self.motor.is_alive():
             self.finish()
+            self.rpc.fin_lote()
             self.status.value = "El motor del navegador se cerró. Reinicia la aplicación."
             dirty = True
         if dirty:
