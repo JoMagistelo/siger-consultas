@@ -127,7 +127,7 @@ class TestMigration(unittest.TestCase):
             siger.drain()
             self.assertEqual(siger.session_light.bgcolor, color)
             self.assertEqual(siger.connected, connected)
-        self.assertEqual(VERSION, "1.1.1")
+        self.assertEqual(VERSION, "1.2.0")
 
     def test_filtered_pagination(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -181,6 +181,7 @@ class TestMigration(unittest.TestCase):
     def test_rpc_details_flow_and_cache(self):
         page = Mock()
         _, siger, _ = build_workspace(page, FakeWorker)
+        siger.connected = True
         siger.input.value = "PERSONA FICTICIA PRUEBA"
         siger.prepare()
         siger.records[0].estado = "ENCONTRADO"
@@ -223,6 +224,7 @@ class TestMigration(unittest.TestCase):
 
     def test_rpc_modal_sin_cache_no_reconsulta_automaticamente(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.connected = True
         siger.input.value = "PERSONA FICTICIA PRUEBA"
         siger.prepare()
         siger.records[0].estado = "ENCONTRADO"
@@ -241,7 +243,82 @@ class TestMigration(unittest.TestCase):
         asyncio.run(siger.start_serial(None))
         accion, lote = siger.comandos.get_nowait()
         self.assertEqual(accion, "consultar_con_detalles")
-        self.assertEqual(len(lote), 1)
+        self.assertEqual(len(lote["pendientes"]), 1)
+        self.assertEqual(lote["limite"], 10)
+
+    def test_rpc_fichas_locales_durante_lote_y_sin_chrome(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "PERSONA FICTICIA PRUEBA"
+        siger.prepare()
+        registro = siger.records[0]
+        criterio = registro.criterios()
+        empresa = {"fme": "001", "razon": "EMPRESA FICTICIA", "oficina": "OFICINA", "pagina": 1}
+        siger.begin(1)
+        siger.avisos.put(("rpc_precargado", {"criterios": criterio,
+                         "detalle": {"empresas": [empresa], "evidencias": [], "total": 1}}))
+        siger.avisos.put(("fila", {"indice": 0, "estado": "ENCONTRADO", "cantidad": 1, "mensaje": ""}))
+        siger.drain()
+        asyncio.run(siger.details(0, None))
+        asyncio.run(siger.rpc.choose(empresa, None))
+        asyncio.run(siger.rpc.review_company(None))
+        self.assertEqual(siger.rpc.view, "pendiente")
+        self.assertTrue(siger.comandos.empty())
+        parcial = {"estado": "PUBLICA", "datos": {"FME": "001"},
+                   "socios": [{"nombre": "SOCIO FICTICIO", "paterno": "PRUEBA",
+                               "materno": "", "rfc": "", "estatus": "Activo"}],
+                   "socios_estado": "CARGANDO", "socios_total": 2, "mensaje": ""}
+        siger.avisos.put(("rpc_ficha_auto", {"criterios": criterio, "empresa": empresa, "detalle": parcial}))
+        siger.drain()
+        self.assertEqual(siger.rpc.view, "ficha")
+        asyncio.run(siger.rpc.show_partners(None))
+        self.assertIn("2 anunciados", siger.rpc.socios_count.value)
+        completo = dict(parcial, socios=parcial["socios"] * 2, socios_estado="COMPLETA")
+        siger.avisos.put(("rpc_ficha_auto", {"criterios": criterio, "empresa": empresa, "detalle": completo}))
+        siger.avisos.put(("fin", {}))
+        siger.drain()
+        self.assertFalse(siger.running)
+        self.assertEqual(siger.rpc.socios_count.value, "2 de 2 registros")
+        self.assertEqual(siger.rpc.resumen(registro), "1/1 fichas")
+        siger.connected = False
+        asyncio.run(siger.rpc.back(None))
+        asyncio.run(siger.rpc.review_company(None))
+        self.assertEqual(siger.rpc.view, "ficha")
+        self.assertTrue(siger.comandos.empty())
+
+    def test_rpc_umbral_configurable(self):
+        for valor, esperado in (("0", 0), ("20", 20), ("all", None)):
+            _, siger, _ = build_workspace(Mock(), FakeWorker)
+            siger.input.value = "PERSONA FICTICIA PRUEBA"
+            siger.extraccion.value = valor
+            asyncio.run(siger.start_serial(None))
+            _, datos = siger.comandos.get_nowait()
+            self.assertEqual(datos["limite"], esperado)
+
+    def test_socios_locales_paginados_y_filtrados_sin_red(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "PERSONA FICTICIA PRUEBA"
+        siger.prepare()
+        registro = siger.records[0]
+        registro.estado = "ENCONTRADO"
+        registro.registros = 1
+        empresa = {"fme": "001", "razon": "EMPRESA FICTICIA", "oficina": "OFICINA", "pagina": 1}
+        siger.rpc.precargar(registro.criterios(), detalle={"empresas": [empresa], "evidencias": [], "total": 1})
+        socios = [{"nombre": f"SOCIO FICTICIO {i:03d}", "paterno": "PRUEBA"} for i in range(205)]
+        siger.rpc.guardar_ficha(registro.criterios(), empresa,
+                              {"estado": "PUBLICA", "datos": {"FME": "001"}, "socios": socios,
+                               "socios_estado": "COMPLETA", "mensaje": ""})
+        asyncio.run(siger.details(0, None))
+        asyncio.run(siger.rpc.choose(empresa, None))
+        asyncio.run(siger.rpc.show_local_partners(None))
+        self.assertEqual(len(siger.rpc.rows.controls), 100)
+        asyncio.run(siger.rpc.move_socios(1, None))
+        self.assertIn("101–200", siger.rpc.socios_count.value)
+        asyncio.run(siger.rpc.move_socios(1, None))
+        self.assertEqual(len(siger.rpc.rows.controls), 5)
+        siger.rpc.search.value = "204"
+        asyncio.run(siger.rpc.search_socios(None))
+        self.assertEqual(siger.rpc.socios_count.value, "1 de 205 registros")
+        self.assertTrue(siger.comandos.empty())
 
 
 if __name__ == "__main__":
