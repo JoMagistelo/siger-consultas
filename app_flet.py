@@ -222,7 +222,7 @@ class SigerPanel(Panel):
         self.toolbar.controls.insert(0, self.tipo)
         self.toolbar.controls.append(ft.Text("Doble clic: detalles · lápiz: editar", size=9,
                                               color=ft.Colors.ON_SURFACE_VARIANT))
-        self.parallel = ft.OutlinedButton(content="Consultar 2 a la vez (beta)",
+        self.parallel = ft.OutlinedButton(content="Solo conteo · 2 a la vez (beta)",
                                            on_click=self.start_parallel)
         self.actions.controls.insert(1, self.parallel)
         self.input.on_change = self.change_input
@@ -306,7 +306,7 @@ class SigerPanel(Panel):
         self.connect.color = "#777777" if busy else ui.WHITE
 
     async def start_serial(self, e):
-        self.start_batch("consultar")
+        self.start_batch("consultar_con_detalles")
 
     async def start_parallel(self, e):
         self.start_batch("consultar_paralelo")
@@ -356,7 +356,11 @@ class SigerPanel(Panel):
             except queue.Empty:
                 break
             dirty = True
-            if kind in ("rpc_fase", "rpc_resultado", "rpc_error"):
+            if kind == "rpc_precargado":
+                self.rpc.precargar(data["criterios"], detalle=data["detalle"])
+            elif kind == "rpc_precarga_error":
+                self.rpc.precargar(data["criterios"], error=data["texto"])
+            elif kind in ("rpc_fase", "rpc_resultado", "rpc_error"):
                 self.rpc.event(kind, data)
             elif kind == "estado":
                 value = data["valor"]
