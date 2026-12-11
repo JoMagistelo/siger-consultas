@@ -212,6 +212,16 @@ def carpeta_evidencias():
     return destino
 
 
+def capturar_evidencia(frame, tabla, archivo):
+    """PNG original del elemento completo; no reescalar ni alterar el contenido."""
+    validar_origen(frame)
+    elemento = por_id(frame, tabla)
+    elemento.scroll_into_view_if_needed(timeout=10000)
+    # La captura de Playwright comprueba estabilidad y conserva el tamaño nativo.
+    elemento.screenshot(path=str(archivo), timeout=15000, animations="disabled",
+                        scale="css")
+
+
 def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None):
     (actual, paginas, total), data = leer_tabla(frame, tabla)
     if actual != 1:
@@ -230,7 +240,7 @@ def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None):
             actuales = [dict(r, pagina=numero) for r in actuales]
         if destino is not None and total:
             archivo = destino / f"resultados_{numero:04d}.png"
-            por_id(frame, tabla).screenshot(path=str(archivo), timeout=15000, animations="disabled")
+            capturar_evidencia(frame, tabla, archivo)
             evidencias.append(str(archivo))
         filas.extend(actuales)
         if avance is not None:
@@ -451,8 +461,8 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
         if avance is not None:
             avance(dict(resultado))
         fase("Abriendo la tabla pública de socios…")
-        por_id(ficha, BOTON_SOCIOS).click(timeout=10000)
         try:
+            por_id(ficha, BOTON_SOCIOS).click(timeout=10000)
             modal = vista(page, (MODAL_SOCIOS, MODAL_PAGO), cancelar, 30000)
             if visible(modal, MODAL_PAGO):
                 resultado["mensaje"] = "La consulta de socios requiere pago."
@@ -520,3 +530,50 @@ def vista_coincide(frame, criterios, lista):
         return presentes == esperadas
     except Exception:
         return False
+
+
+def extraccion_automatica(total, limite=10):
+    """0: solo empresas; None: todas las fichas; entero: umbral inclusivo."""
+    if limite is not None and (type(limite) is not int or not 0 <= limite <= 30):
+        raise ValueError("Umbral de extracción inválido.")
+    return total > 0 and (limite is None or total <= limite)
+
+
+def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
+    """Trabajo secuencial en el hilo del navegador; publicar cada ficha por separado.
+
+    No repetir el listado completo. Si el portal conserva la tabla, se reutiliza.
+    Los resultados parciales se entregan incluso si se interrumpe el recorrido.
+    """
+    empresas = lista["empresas"]
+    for i, empresa in enumerate(empresas, 1):
+        if cancelar.is_set():
+            break
+        frame = localizar()
+        if frame is None:
+            fase("Sesión RPC no disponible; las fichas restantes quedan pendientes.")
+            break
+        fase(f"Revisando ficha {i}/{len(empresas)}…")
+        parcial = None
+
+        def avance(datos):
+            nonlocal parcial
+            parcial = datos
+            publicar(empresa, datos)
+
+        try:
+            reutilizar = vista_coincide(frame, criterios, lista)
+            if not reutilizar:
+                fase(f"Restaurando resultados para ficha {i}/{len(empresas)}…")
+            ficha = revisar(frame, criterios, empresa, cancelar, fase,
+                            reutilizar=reutilizar, avance=avance)
+        except Exception as exc:
+            ficha = dict(parcial) if parcial else {"estado": "ERROR", "datos": {}, "socios": []}
+            ficha["socios_estado"] = "INCOMPLETA" if parcial else "ERROR"
+            ficha["mensaje"] = str(exc)[:220] if isinstance(exc, RpcError) else "No se completó la ficha."
+        publicar(empresa, ficha)
+        if ficha.get("aviso_regreso"):
+            fase("No se confirmó el regreso al buscador; las fichas restantes quedan pendientes.")
+            break
+        if cancelar.is_set():
+            break
