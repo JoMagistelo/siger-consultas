@@ -119,6 +119,9 @@ def leer_paginador(texto):
 # oculto, formularios de pago, respuestas privadas o valores de sesión.
 JS_TABLA = r"""(el, socios) => {
   const visible = x => !!(x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+  if (!visible(el)) return null;
+  const paginator = document.getElementById(el.id + '_paginator_bottom');
+  if (!paginator || !visible(paginator)) return null;
   const tables = [...el.querySelectorAll('table')].filter(t =>
     visible(t) && t.closest('.ui-datatable') === el);
   const table = tables.find(t => t.tBodies.length && [...t.tBodies].some(b =>
@@ -131,19 +134,20 @@ JS_TABLA = r"""(el, socios) => {
     .map(r => [...r.cells].map((c,i) => socios && (i === 6 || i === 9) ? '' : (c.innerText || '').trim()));
   const header = tables.flatMap(t => [...t.querySelectorAll('thead th')])
     .filter(visible).map(c => (c.innerText || '').trim());
-  return {rows, header};
+  const idle = !window.PrimeFaces?.ajax?.Queue?.isEmpty || PrimeFaces.ajax.Queue.isEmpty();
+  return {rows, header, paginator: paginator.innerText, idle};
 }"""
 
 
 def leer_tabla(frame, tabla):
     validar_origen(frame)
     owner = por_id(frame, tabla)
-    if not owner.is_visible():
-        raise RpcError("La tabla solicitada no está visible.")
-    data = owner.evaluate(JS_TABLA, tabla == SOCIOS)
+    # Leer tabla y paginador en una sola evaluación del DOM, sin ida y vuelta
+    # por cada celda/control ni mezclar dos estados distintos de una vista AJAX.
+    data = owner.evaluate(JS_TABLA, tabla == SOCIOS, timeout=5000)
     if data is None:
-        raise RpcError("No se encontró el cuerpo de la tabla.")
-    pagina = leer_paginador(por_id(frame, tabla + "_paginator_bottom").inner_text(timeout=5000))
+        raise RpcError("No se encontró una tabla y paginador visibles.")
+    pagina = leer_paginador(data["paginator"])
     return pagina, data
 
 
@@ -197,7 +201,7 @@ def siguiente(frame, tabla, actual, paginas, total, cancelar):
     def nueva_pagina():
         try:
             estado, data = leer_tabla(frame, tabla)
-            if estado == (actual+1, paginas, total):
+            if estado == (actual+1, paginas, total) and data.get("idle", True):
                 return estado, data
         except Exception:
             pass
@@ -250,7 +254,8 @@ def ampliar_pagina_socios(frame, estado, data, cancelar, fase):
         try:
             nuevo, contenido = leer_tabla(frame, SOCIOS)
             if (nuevo[0] == 1 and nuevo[2] == total and nuevo[1] < paginas
-                    and len(contenido["rows"]) == min(total, elegida["size"])):
+                    and len(contenido["rows"]) == min(total, elegida["size"])
+                    and contenido.get("idle", True)):
                 return nuevo, contenido
         except Exception:
             pass
@@ -279,6 +284,8 @@ def recorrer_socios(frame, cancelar, fase, avance=None):
     page.on("request", contar)
     try:
         estado, data = leer_tabla(frame, SOCIOS)
+        if avance is not None and estado[0] == 1 and estado[1] > 1:
+            avance(convertir_filas(data, SOCIOS, estado[2]), estado[2])
         estado, data = ampliar_pagina_socios(frame, estado, data, cancelar, fase)
         socios, _ = recorrer(frame, SOCIOS, cancelar, fase, avance=avance,
                              inicial=(estado, data))
