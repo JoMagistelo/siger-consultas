@@ -127,7 +127,7 @@ class TestMigration(unittest.TestCase):
             siger.drain()
             self.assertEqual(siger.session_light.bgcolor, color)
             self.assertEqual(siger.connected, connected)
-        self.assertEqual(VERSION, "1.1.0")
+        self.assertEqual(VERSION, "1.1.1")
 
     def test_filtered_pagination(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -185,14 +185,12 @@ class TestMigration(unittest.TestCase):
         siger.prepare()
         siger.records[0].estado = "ENCONTRADO"
         siger.records[0].registros = 1
-        asyncio.run(siger.details(0, None))
-        action, datos = siger.comandos.get_nowait()
-        self.assertEqual(action, "rpc_listar")
-        self.assertTrue(siger.rpc.busy)
         empresa = {"fme": "001", "razon": "EMPRESA FICTICIA", "oficina": "OFICINA", "pagina": 1}
-        siger.avisos.put(("rpc_resultado", {"solicitud": datos["solicitud"], "accion": action,
+        siger.avisos.put(("rpc_precargado", {"criterios": siger.records[0].criterios(),
                          "detalle": {"empresas": [empresa], "evidencias": [], "total": 1}}))
         siger.drain()
+        asyncio.run(siger.details(0, None))
+        self.assertTrue(siger.comandos.empty())
         self.assertFalse(siger.rpc.busy)
         self.assertEqual(siger.rpc.view, "empresas")
         asyncio.run(siger.rpc.choose(empresa, None))
@@ -215,6 +213,28 @@ class TestMigration(unittest.TestCase):
         asyncio.run(siger.rpc.review_company(None))
         self.assertEqual(siger.rpc.view, "ficha")
         self.assertTrue(siger.comandos.empty())
+
+    def test_rpc_modal_sin_cache_no_reconsulta_automaticamente(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "PERSONA FICTICIA PRUEBA"
+        siger.prepare()
+        siger.records[0].estado = "ENCONTRADO"
+        siger.records[0].registros = 57
+        asyncio.run(siger.details(0, None))
+        self.assertTrue(siger.comandos.empty())
+        self.assertFalse(siger.rpc.busy)
+        self.assertIsNone(siger.rpc.lista)
+        asyncio.run(siger.rpc.update_list(None))
+        action, _ = siger.comandos.get_nowait()
+        self.assertEqual(action, "rpc_listar")
+
+    def test_consultar_lista_precarga_desde_el_inicio(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "PERSONA FICTICIA PRUEBA"
+        asyncio.run(siger.start_serial(None))
+        accion, lote = siger.comandos.get_nowait()
+        self.assertEqual(accion, "consultar_con_detalles")
+        self.assertEqual(len(lote), 1)
 
 
 if __name__ == "__main__":
