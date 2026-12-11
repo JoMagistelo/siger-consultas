@@ -549,7 +549,10 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
     for i, empresa in enumerate(empresas, 1):
         if cancelar.is_set():
             break
-        frame = localizar()
+        try:
+            frame = localizar()
+        except Exception:
+            frame = None
         if frame is None:
             fase("Sesión RPC no disponible; las fichas restantes quedan pendientes.")
             break
