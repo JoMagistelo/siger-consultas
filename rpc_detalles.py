@@ -93,6 +93,8 @@ def esperar(page, comprobar_estado, cancelar, mensaje, timeout=TIMEOUT):
 def vista(page, ids, cancelar, timeout=TIMEOUT):
     def detectar():
         for frame in page.frames:
+            if frame.name.startswith("__siger_consultas_worker_"):
+                continue
             try:
                 validar_origen(frame)
                 if any(visible(frame, k) for k in ids):
@@ -262,7 +264,8 @@ def buscar(frame, criterios, cancelar, fase):
                          ("apellido_paterno", criterios["paterno"]), ("apellido_materno", criterios["materno"])):
         control = por_id(frame, "formValores:" + campo)
         if control.is_visible() and control.is_editable():
-            control.fill(valor, timeout=8000)
+            if control.input_value(timeout=5000) != valor:
+                control.fill(valor, timeout=8000)
         elif valor:
             raise RpcError("No está disponible uno de los criterios del formulario.")
         elif control.count() and control.input_value(timeout=5000).strip():
@@ -436,6 +439,8 @@ def revisar(frame, criterios, empresa, cancelar, fase):
         # Solo cerrar el diálogo conocido y regresar mediante el control observado.
         try:
             for f in page.frames:
+                if f.name.startswith("__siger_consultas_worker_"):
+                    continue
                 try:
                     validar_origen(f)
                 except Exception:
