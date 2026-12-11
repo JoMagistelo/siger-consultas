@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -113,7 +114,7 @@ def leer_paginador(texto):
 
 # El DOM se lee únicamente desde la tabla visible identificada; nunca desde HTML
 # oculto, formularios de pago, respuestas privadas o valores de sesión.
-JS_TABLA = r"""el => {
+JS_TABLA = r"""(el, socios) => {
   const visible = x => !!(x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
   const tables = [...el.querySelectorAll('table')].filter(t =>
     visible(t) && t.closest('.ui-datatable') === el);
@@ -124,7 +125,7 @@ JS_TABLA = r"""el => {
   const rows = [...table.tBodies].flatMap(b => [...b.rows])
     .filter(r => r.closest('table') === table && visible(r) &&
       !r.classList.contains('ui-datatable-empty-message'))
-    .map(r => [...r.cells].map(c => (c.innerText || '').trim()));
+    .map(r => [...r.cells].map((c,i) => socios && (i === 6 || i === 9) ? '' : (c.innerText || '').trim()));
   const header = tables.flatMap(t => [...t.querySelectorAll('thead th')])
     .filter(visible).map(c => (c.innerText || '').trim());
   return {rows, header};
@@ -136,7 +137,7 @@ def leer_tabla(frame, tabla):
     owner = por_id(frame, tabla)
     if not owner.is_visible():
         raise RpcError("La tabla solicitada no está visible.")
-    data = owner.evaluate(JS_TABLA)
+    data = owner.evaluate(JS_TABLA, tabla == SOCIOS)
     if data is None:
         raise RpcError("No se encontró el cuerpo de la tabla.")
     pagina = leer_paginador(por_id(frame, tabla + "_paginator_bottom").inner_text(timeout=5000))
@@ -213,10 +214,15 @@ def recorrer(frame, tabla, cancelar, fase, destino=None):
     if actual != 1:
         raise RpcError("La extracción debe comenzar en la primera página.")
     filas, evidencias = [], []
+    paginas_vistas = set()
     for numero in range(1, paginas+1):
         comprobar(cancelar)
         fase(f"Recuperando {'empresas' if tabla == TABLA else 'socios'}: página {numero}/{paginas}")
         actuales = convertir_filas(data, tabla, total)
+        firma = tuple(tuple(r.values()) for r in actuales)
+        if firma and firma in paginas_vistas:
+            raise RpcError("El portal repitió una página de resultados; no se confirmará una extracción completa.")
+        paginas_vistas.add(firma)
         if tabla == TABLA:
             actuales = [dict(r, pagina=numero) for r in actuales]
         if destino is not None and total:
@@ -260,6 +266,17 @@ def buscar(frame, criterios, cancelar, fase):
             raise RpcError("No está disponible uno de los criterios del formulario.")
         elif control.count() and control.input_value(timeout=5000).strip():
             raise RpcError("Hay un criterio previo que no se puede limpiar.")
+    # Marcar la tabla anterior para impedir aceptar resultados obsoletos,
+    # incluso cuando dos búsquedas consecutivas tengan el mismo total.
+    frame.evaluate(r"""id => {
+      const el = document.getElementById(id);
+      window.__rpcTablaAnterior = {el, changed:false};
+      if (window.__rpcObservador) window.__rpcObservador.disconnect();
+      if (el) {
+        window.__rpcObservador = new MutationObserver(() => { window.__rpcTablaAnterior.changed = true; });
+        window.__rpcObservador.observe(el, {childList:true, subtree:true, characterData:true});
+      }
+    }""", TABLA)
     # Usar el clic nativo para que PrimeFaces aplique su propia respuesta y ViewState.
     with frame.page.expect_response(respuesta_busqueda, timeout=TIMEOUT) as evento:
         por_id(frame, BUSCAR).click(timeout=10000)
@@ -273,12 +290,23 @@ def buscar(frame, criterios, cancelar, fase):
             if estado[0] == 1 and estado[2] == cantidad:
                 convertir_filas(data, TABLA, cantidad)
                 # Esperar a que PrimeFaces termine de aplicar la actualización.
-                if frame.evaluate("() => !window.PrimeFaces?.ajax?.Queue?.isEmpty || PrimeFaces.ajax.Queue.isEmpty()"):
+                if frame.evaluate(r"""id => {
+                  const mark = window.__rpcTablaAnterior;
+                  const changed = !mark || mark.changed || mark.el !== document.getElementById(id);
+                  const idle = !window.PrimeFaces?.ajax?.Queue?.isEmpty || PrimeFaces.ajax.Queue.isEmpty();
+                  return changed && idle;
+                }""", TABLA):
                     return estado, data
         except Exception:
             pass
         return None
-    esperar(frame.page, preparada, cancelar, "No se confirmó la actualización de resultados.")
+    try:
+        esperar(frame.page, preparada, cancelar, "No se confirmó la actualización de resultados.")
+    finally:
+        try:
+            frame.evaluate("() => { window.__rpcObservador?.disconnect(); delete window.__rpcObservador; delete window.__rpcTablaAnterior; }")
+        except Exception:
+            pass
     return cantidad
 
 
@@ -335,9 +363,10 @@ def seleccionar(frame, empresa, cancelar):
     radio = fila.locator('input[type="radio"]')
     if radio.count() != 1:
         raise RpcError("No se encontró un selector único de la empresa.")
-    if not radio.is_checked():
-        box = fila.locator(".ui-radiobutton-box:visible")
-        (box if box.count() == 1 else radio).click(timeout=10000)
+    box = fila.locator(".ui-radiobutton-box:visible")
+    # Incluso la selección inicial debe recibir el clic normal del usuario.
+    (box if box.count() == 1 else radio).click(timeout=10000)
+    frame.page.wait_for_timeout(250)
     def seleccionada():
         try:
             if radio.is_checked() and frame.evaluate(
@@ -391,9 +420,9 @@ def revisar(frame, criterios, empresa, cancelar, fase):
             socios, _ = recorrer(modal, SOCIOS, cancelar, fase)
             resultado["socios"] = socios
             resultado["socios_estado"] = "COMPLETA"
-        except RpcError as exc:
+        except Exception as exc:
             resultado["socios_estado"] = "INCOMPLETA"
-            resultado["mensaje"] = str(exc)
+            resultado["mensaje"] = str(exc) if isinstance(exc, RpcError) else "No se completó la lectura de la tabla de socios."
         return resultado
     finally:
         # Nunca aceptar, continuar ni interactuar con un procedimiento de pago.
@@ -413,7 +442,7 @@ def revisar(frame, criterios, empresa, cancelar, fase):
                     por_id(f, MODAL_SOCIOS).wait_for(state="hidden", timeout=10000)
                 if visible(f, FME) and visible(f, REGRESAR):
                     por_id(f, REGRESAR).click(timeout=10000)
-                    vista(page, (BUSCAR,), __import__("threading").Event(), 30000)
+                    vista(page, (BUSCAR,), threading.Event(), 30000)
                     break
         except Exception:
             if resultado is not None:
