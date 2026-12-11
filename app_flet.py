@@ -323,6 +323,8 @@ class SigerPanel(Panel):
         if not self.motor.is_alive():
             ui.notice(self.page, "SIGER", "El motor del navegador no está activo. Reinicia la aplicación.")
             return
+        for _, registro in pending:
+            self.rpc.precargar(registro.criterios())
         self.begin(len(pending))
         self.motor.cancelar.clear()
         self.status.value = "Preparando consultas…"
@@ -360,7 +362,7 @@ class SigerPanel(Panel):
                 self.rpc.precargar(data["criterios"], detalle=data["detalle"])
             elif kind == "rpc_precarga_error":
                 self.rpc.precargar(data["criterios"], error=data["texto"])
-            elif kind in ("rpc_fase", "rpc_resultado", "rpc_error"):
+            elif kind in ("rpc_fase", "rpc_parcial", "rpc_resultado", "rpc_error"):
                 self.rpc.event(kind, data)
             elif kind == "estado":
                 value = data["valor"]
