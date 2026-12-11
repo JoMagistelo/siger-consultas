@@ -2,12 +2,15 @@
 import asyncio
 import queue
 import threading
+import tempfile
+from pathlib import Path
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, AsyncMock, patch
 
 from app_flet import build_workspace, prepare_siger, pending_siger, prepare_nomina, filtered_indices, PAGE_SIZE
 from core import aplicar_edicion
 from dgec_ui import header, GREEN, VERSION
+from rpc_view import guardar_png_original
 
 
 class FakeWorker:
@@ -127,7 +130,7 @@ class TestMigration(unittest.TestCase):
             siger.drain()
             self.assertEqual(siger.session_light.bgcolor, color)
             self.assertEqual(siger.connected, connected)
-        self.assertEqual(VERSION, "1.2.0")
+        self.assertEqual(VERSION, "1.2.1")
 
     def test_filtered_pagination(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -244,7 +247,7 @@ class TestMigration(unittest.TestCase):
         accion, lote = siger.comandos.get_nowait()
         self.assertEqual(accion, "consultar_con_detalles")
         self.assertEqual(len(lote["pendientes"]), 1)
-        self.assertEqual(lote["limite"], 10)
+        self.assertIsNone(lote["limite"])
 
     def test_rpc_fichas_locales_durante_lote_y_sin_chrome(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -319,6 +322,47 @@ class TestMigration(unittest.TestCase):
         asyncio.run(siger.rpc.search_socios(None))
         self.assertEqual(siger.rpc.socios_count.value, "1 de 205 registros")
         self.assertTrue(siger.comandos.empty())
+
+    def test_rpc_sin_beta_y_extraccion_completa_predeterminada(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        self.assertEqual(siger.extraccion.value, "all")
+        self.assertEqual(siger.extraccion.options[0].text, "Todas las fichas públicas")
+        self.assertFalse(hasattr(siger, "parallel"))
+        self.assertIs(siger.actions.controls[1], siger.extraccion)
+        self.assertIsNone(siger.tipo.height)
+        self.assertIsNone(siger.extraccion.height)
+
+    def test_rpc_evidencia_local_copia_y_descarga(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "PERSONA FICTICIA PRUEBA"
+        siger.prepare()
+        registro = siger.records[0]
+        registro.estado = "ENCONTRADO"
+        registro.registros = 1
+        empresa = {"fme": "001", "razon": "EMPRESA FICTICIA", "oficina": "OFICINA", "pagina": 2}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            png1, png2 = root / "01.png", root / "02.png"
+            png1.write_bytes(b"PNG_FICTICIO_1")
+            png2.write_bytes(b"PNG_FICTICIO_2")
+            siger.rpc.precargar(registro.criterios(), detalle={"empresas": [empresa],
+                                 "evidencias": [str(png1), str(png2)], "total": 1})
+            asyncio.run(siger.details(0, None))
+            asyncio.run(siger.rpc.choose(empresa, None))
+            self.assertEqual(siger.rpc.review.content, "Ver detalle de la empresa")
+            asyncio.run(siger.rpc.show_evidences(None))
+            self.assertEqual(siger.rpc.evidence_index, 1)
+            with patch("rpc_view.copiar_png_windows") as copiar, patch("rpc_view.ui.notice"):
+                asyncio.run(siger.rpc.copy_evidence(None))
+                copiar.assert_called_once_with(png2)
+            destino = root / "guardada"
+            with patch("rpc_view.ft.FilePicker") as picker, patch("rpc_view.ui.notice"):
+                picker.return_value.save_file = AsyncMock(return_value=str(destino))
+                asyncio.run(siger.rpc.download_evidence(None))
+            self.assertEqual(destino.with_suffix(".png").read_bytes(), png2.read_bytes())
+            guardar_png_original(png2, png2)
+            self.assertEqual(png2.read_bytes(), b"PNG_FICTICIO_2")
+            self.assertTrue(siger.comandos.empty())
 
 
 if __name__ == "__main__":
