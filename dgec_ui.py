@@ -12,7 +12,7 @@ CREAM = "#F7F4EE"
 ROW_ALT = "#FAFAF8"
 DANGER = "#A63D40"
 WHITE = "#FFFFFF"
-VERSION = "1.0.2"
+VERSION = "1.1.0"
 APP_TITLE = "Sistema de Consultas de Información"
 
 

@@ -276,6 +276,30 @@ class Navegador(threading.Thread):
                             except Exception as exc:
                                 self.enviar('error', texto=str(exc))
                         ultimo = 0
+                    elif accion in ('rpc_listar', 'rpc_revisar'):
+                        # Los detalles comparten el mismo hilo propietario de Playwright.
+                        # No ejecutar junto con el lote ni cambiar el motor rápido.
+                        from rpc_detalles import listar, revisar
+                        solicitud = datos['solicitud']
+                        try:
+                            contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
+                            pagina = self.localizar(contextos)
+                            if not pagina:
+                                raise ValueError('Entra a Consulta pública con una sesión activa de SIGER.')
+                            def fase(texto):
+                                self.enviar('rpc_fase', solicitud=solicitud, texto=texto)
+                            if accion == 'rpc_listar':
+                                detalle = listar(pagina, datos['criterios'], self.cancelar, fase)
+                            else:
+                                detalle = revisar(pagina, datos['criterios'], datos['empresa'], self.cancelar, fase)
+                            self.enviar('rpc_resultado', solicitud=solicitud, accion=accion, detalle=detalle)
+                        except Exception as exc:
+                            from rpc_detalles import RpcError
+                            mensaje = str(exc) if isinstance(exc, (RpcError, ValueError)) else (
+                                'No se completó la navegación del RPC. Verifica la sesión y los controles del portal.')
+                            self.enviar('rpc_error', solicitud=solicitud, texto=mensaje[:240])
+                        finally:
+                            ultimo = 0
                     elif accion in ('consultar', 'consultar_paralelo'):
                         self.cancelar.clear()
                         contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])

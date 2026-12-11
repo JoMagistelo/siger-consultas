@@ -1,0 +1,461 @@
+"""Navegación RPC bajo demanda. Solo controles visibles y acceso ordinario del portal."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+import unicodedata
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+from core import analizar_xml
+
+TABLA = "formValores:dataTableCaratula"
+SOCIOS = "formAltaSocio:tablaSocios"
+FME = "revisarFmeForm:fmeFiltro"
+REVISAR = "formValores:revisarFme"
+PAGO = "formValores:revisarPago"
+MODAL_PAGO = "formTipoPago:dialogPagoDerecho"
+MODAL_SOCIOS = "dialogAltaSocio"
+BOTON_SOCIOS = "revisarFmeForm:j_idt224"
+CERRAR_SOCIOS = "formAltaSocio:j_idt140"
+REGRESAR = "revisarFmeForm:j_idt261"
+BUSCAR = "formValores:consultaa"
+TIMEOUT = 120000
+CAMPOS = {
+    "FME": FME,
+    "Razón social": "revisarFmeForm:j_idt163",
+    "Objeto social": "revisarFmeForm:j_idt172",
+    "Duración de la sociedad": "revisarFmeForm:j_idt181",
+    "Domicilio social": "revisarFmeForm:j_idt190",
+    "Nacionalidad": "revisarFmeForm:j_idt199",
+    "Estatus FME": "revisarFmeForm:estatusFME",
+    "RFC empresa": "revisarFmeForm:rfc",
+    "Antecedente registral": "revisarFmeForm:j_idt167",
+    "Régimen jurídico": "revisarFmeForm:j_idt176",
+    "Giro": "revisarFmeForm:j_idt185",
+    "Entidad federativa": "revisarFmeForm:j_idt194",
+    "Municipio": "revisarFmeForm:j_idt203",
+    "Oficina registral": "revisarFmeForm:j_idt211",
+}
+COLUMNAS_EMPRESAS = ("fme", "razon", "oficina")
+COLUMNAS_SOCIOS = ("estatus", "nacionalidad", "nombre", "paterno", "materno",
+                   "rfc", "serie", "fecha_constitucion", "acciones", "total", "valor")
+
+
+class RpcError(Exception):
+    pass
+
+
+def normal(texto):
+    return " ".join("".join(c for c in unicodedata.normalize("NFD", texto)
+                           if unicodedata.category(c) != "Mn").upper().split())
+
+
+def clave_empresa(empresa):
+    return tuple(normal(str(empresa[k])) for k in COLUMNAS_EMPRESAS)
+
+
+def validar_origen(frame):
+    url = urlsplit(frame.url)
+    if url.scheme != "https" or url.hostname != "rpc.economia.gob.mx" or url.port not in (None, 443):
+        raise RpcError("La vista ya no pertenece al portal autorizado.")
+
+
+def por_id(frame, identificador):
+    return frame.locator(f'[id="{identificador}"]')
+
+
+def visible(frame, identificador):
+    return por_id(frame, identificador).is_visible()
+
+
+def comprobar(cancelar):
+    if cancelar.is_set():
+        raise RpcError("Consulta de detalles cancelada.")
+
+
+def esperar(page, comprobar_estado, cancelar, mensaje, timeout=TIMEOUT):
+    limite = time.monotonic() + timeout / 1000
+    while time.monotonic() < limite:
+        comprobar(cancelar)
+        resultado = comprobar_estado()
+        if resultado is not None:
+            return resultado
+        page.wait_for_timeout(150)
+    raise RpcError(mensaje)
+
+
+def vista(page, ids, cancelar, timeout=TIMEOUT):
+    def detectar():
+        for frame in page.frames:
+            if frame.name.startswith("__siger_consultas_worker_"):
+                continue
+            try:
+                validar_origen(frame)
+                if any(visible(frame, k) for k in ids):
+                    return frame
+            except Exception:
+                continue
+        return None
+    return esperar(page, detectar, cancelar, "No apareció la vista esperada del RPC.", timeout)
+
+
+def leer_paginador(texto):
+    m = re.search(r"p[aá]gina\s+(\d+)\s+de\s+(\d+)\s*\((\d+)\s+registros?\)", texto, re.I)
+    if not m:
+        raise RpcError("No se pudo comprobar la paginación del RPC.")
+    actual, paginas, total = map(int, m.groups())
+    if not 1 <= actual <= paginas or total < 0:
+        raise RpcError("Paginación inconsistente.")
+    return actual, paginas, total
+
+
+# El DOM se lee únicamente desde la tabla visible identificada; nunca desde HTML
+# oculto, formularios de pago, respuestas privadas o valores de sesión.
+JS_TABLA = r"""(el, socios) => {
+  const visible = x => !!(x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden');
+  const tables = [...el.querySelectorAll('table')].filter(t =>
+    visible(t) && t.closest('.ui-datatable') === el);
+  const table = tables.find(t => t.tBodies.length && [...t.tBodies].some(b =>
+    b.classList.contains('ui-datatable-data'))) ||
+    tables.find(t => t.tBodies.length && [...t.tBodies].some(b => b.rows.length));
+  if (!table) return null;
+  const rows = [...table.tBodies].flatMap(b => [...b.rows])
+    .filter(r => r.closest('table') === table && visible(r) &&
+      !r.classList.contains('ui-datatable-empty-message'))
+    .map(r => [...r.cells].map((c,i) => socios && (i === 6 || i === 9) ? '' : (c.innerText || '').trim()));
+  const header = tables.flatMap(t => [...t.querySelectorAll('thead th')])
+    .filter(visible).map(c => (c.innerText || '').trim());
+  return {rows, header};
+}"""
+
+
+def leer_tabla(frame, tabla):
+    validar_origen(frame)
+    owner = por_id(frame, tabla)
+    if not owner.is_visible():
+        raise RpcError("La tabla solicitada no está visible.")
+    data = owner.evaluate(JS_TABLA, tabla == SOCIOS)
+    if data is None:
+        raise RpcError("No se encontró el cuerpo de la tabla.")
+    pagina = leer_paginador(por_id(frame, tabla + "_paginator_bottom").inner_text(timeout=5000))
+    return pagina, data
+
+
+def convertir_filas(data, tabla, total):
+    headers = [normal(h).replace(" ", "") for h in data["header"]]
+    # El diagnóstico muestra exactamente estos encabezados. La tabla de socios
+    # contiene CURP y nacimiento, que no son necesarios y se excluyen del resultado.
+    if tabla == TABLA:
+        esperados = ("FME", "NOMBRE/RAZONSOCIAL", "OFICINAREGISTRAL")
+        indices = (1, 2, 3)
+        claves = COLUMNAS_EMPRESAS
+    else:
+        esperados = ("ESTATUS", "NACIONALIDAD", "NOMBRE", "APELLIDOPATERNO", "APELLIDOMATERNO",
+                     "RFC", "CURP", "SERIE", "FECHADECONSTITUCION", "FECHADENACIMIENTO",
+                     "ACCIONES", "TOTAL", "VALOR")
+        indices = (0, 1, 2, 3, 4, 5, 7, 8, 10, 11, 12)
+        claves = COLUMNAS_SOCIOS
+    # Algunas tablas scrollables duplican el encabezado; buscar una secuencia
+    # completa sin usar índices si el esquema observado deja de coincidir.
+    if not any(tuple(headers[i:i+len(esperados)]) == esperados
+               for i in range(len(headers)-len(esperados)+1)):
+        raise RpcError("Los encabezados de la tabla cambiaron; no se interpretarán columnas incorrectas.")
+    if total == 0:
+        if any(len(r) > max(indices) for r in data["rows"]):
+            raise RpcError("El portal indica cero pero devolvió filas.")
+        return []
+    filas = []
+    for fila in data["rows"]:
+        if len(fila) <= max(indices):
+            raise RpcError("Fila incompleta en la tabla del RPC.")
+        registro = dict(zip(claves, (fila[i] for i in indices)))
+        if tabla == TABLA and (not registro["fme"] or not registro["razon"] or not registro["oficina"]):
+            raise RpcError("Coincidencia registral sin identificación suficiente.")
+        filas.append(registro)
+    if not filas:
+        raise RpcError("El portal informó registros pero la tabla está vacía.")
+    return filas
+
+
+def siguiente(frame, tabla, actual, paginas, total, cancelar):
+    comprobar(cancelar)
+    validar_origen(frame)
+    paginador = por_id(frame, tabla + "_paginator_bottom")
+    boton = paginador.locator(".ui-paginator-next:visible")
+    if boton.count() != 1 or "ui-state-disabled" in (boton.get_attribute("class") or ""):
+        # Variante del paginador PrimeFaces, con span en lugar de enlace.
+        boton = paginador.get_by_text(str(actual+1), exact=True)
+    if boton.count() != 1 or not boton.is_visible():
+        raise RpcError("No se encontró un control único para avanzar de página.")
+    boton.click(timeout=10000)
+    def nueva_pagina():
+        try:
+            estado, data = leer_tabla(frame, tabla)
+            if estado == (actual+1, paginas, total):
+                return estado, data
+        except Exception:
+            pass
+        return None
+    return esperar(frame.page, nueva_pagina, cancelar, "El paginador no avanzó o cambió el total.")
+
+
+def carpeta_evidencias():
+    base = Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir())) / "SIGERConsultas" / "EvidenciasRPC"
+    destino = base / uuid4().hex
+    destino.mkdir(parents=True, exist_ok=False)
+    return destino
+
+
+def recorrer(frame, tabla, cancelar, fase, destino=None):
+    (actual, paginas, total), data = leer_tabla(frame, tabla)
+    if actual != 1:
+        raise RpcError("La extracción debe comenzar en la primera página.")
+    filas, evidencias = [], []
+    paginas_vistas = set()
+    for numero in range(1, paginas+1):
+        comprobar(cancelar)
+        fase(f"Recuperando {'empresas' if tabla == TABLA else 'socios'}: página {numero}/{paginas}")
+        actuales = convertir_filas(data, tabla, total)
+        firma = tuple(tuple(r.values()) for r in actuales)
+        if firma and firma in paginas_vistas:
+            raise RpcError("El portal repitió una página de resultados; no se confirmará una extracción completa.")
+        paginas_vistas.add(firma)
+        if tabla == TABLA:
+            actuales = [dict(r, pagina=numero) for r in actuales]
+        if destino is not None and total:
+            archivo = destino / f"resultados_{numero:04d}.png"
+            por_id(frame, tabla).screenshot(path=str(archivo), timeout=15000, animations="disabled")
+            evidencias.append(str(archivo))
+        filas.extend(actuales)
+        if numero < paginas:
+            _, data = siguiente(frame, tabla, numero, paginas, total, cancelar)
+    if len(filas) != total:
+        raise RpcError(f"Extracción incompleta: {len(filas)} de {total} filas.")
+    return filas, evidencias
+
+
+def respuesta_busqueda(response):
+    try:
+        p = urlsplit(response.url)
+        return (p.scheme == "https" and p.hostname == "rpc.economia.gob.mx"
+                and p.path.endswith("/consultaPublica/consultaPublica.xhtml")
+                and response.request.method == "POST"
+                and parse_qs(response.request.post_data or "").get("javax.faces.source") == [BUSCAR])
+    except Exception:
+        return False
+
+
+def buscar(frame, criterios, cancelar, fase):
+    comprobar(cancelar)
+    validar_origen(frame)
+    if not any(str(v).strip() for v in criterios.values()):
+        raise RpcError("No se permiten búsquedas sin criterio.")
+    if visible(frame, MODAL_PAGO):
+        raise RpcError("Cierra manualmente el aviso de pago antes de continuar.")
+    fase("Consultando nuevamente el criterio en el formulario público…")
+    for campo, valor in (("fme", ""), ("clvOficina", ""), ("clvEstado", ""),
+                         ("rsocial", criterios["razon"]), ("nombre", criterios["nombre"]),
+                         ("apellido_paterno", criterios["paterno"]), ("apellido_materno", criterios["materno"])):
+        control = por_id(frame, "formValores:" + campo)
+        if control.is_visible() and control.is_editable():
+            if control.input_value(timeout=5000) != valor:
+                control.fill(valor, timeout=8000)
+        elif valor:
+            raise RpcError("No está disponible uno de los criterios del formulario.")
+        elif control.count() and control.input_value(timeout=5000).strip():
+            raise RpcError("Hay un criterio previo que no se puede limpiar.")
+    # Marcar la tabla anterior para impedir aceptar resultados obsoletos,
+    # incluso cuando dos búsquedas consecutivas tengan el mismo total.
+    frame.evaluate(r"""id => {
+      const el = document.getElementById(id);
+      window.__rpcTablaAnterior = {el, changed:false};
+      if (window.__rpcObservador) window.__rpcObservador.disconnect();
+      if (el) {
+        window.__rpcObservador = new MutationObserver(() => { window.__rpcTablaAnterior.changed = true; });
+        window.__rpcObservador.observe(el, {childList:true, subtree:true, characterData:true});
+      }
+    }""", TABLA)
+    # Usar el clic nativo para que PrimeFaces aplique su propia respuesta y ViewState.
+    with frame.page.expect_response(respuesta_busqueda, timeout=TIMEOUT) as evento:
+        por_id(frame, BUSCAR).click(timeout=10000)
+    respuesta = evento.value
+    if respuesta.status != 200:
+        raise RpcError(f"El RPC respondió HTTP {respuesta.status}.")
+    cantidad, _ = analizar_xml(respuesta.text())
+    def preparada():
+        try:
+            estado, data = leer_tabla(frame, TABLA)
+            if estado[0] == 1 and estado[2] == cantidad:
+                convertir_filas(data, TABLA, cantidad)
+                # Esperar a que PrimeFaces termine de aplicar la actualización.
+                if frame.evaluate(r"""id => {
+                  const mark = window.__rpcTablaAnterior;
+                  const changed = !mark || mark.changed || mark.el !== document.getElementById(id);
+                  const idle = !window.PrimeFaces?.ajax?.Queue?.isEmpty || PrimeFaces.ajax.Queue.isEmpty();
+                  return changed && idle;
+                }""", TABLA):
+                    return estado, data
+        except Exception:
+            pass
+        return None
+    try:
+        esperar(frame.page, preparada, cancelar, "No se confirmó la actualización de resultados.")
+    finally:
+        try:
+            frame.evaluate("() => { window.__rpcObservador?.disconnect(); delete window.__rpcObservador; delete window.__rpcTablaAnterior; }")
+        except Exception:
+            pass
+    return cantidad
+
+
+def listar(frame, criterios, cancelar, fase):
+    cantidad = buscar(frame, criterios, cancelar, fase)
+    if not cantidad:
+        return {"empresas": [], "evidencias": [], "total": 0}
+    destino = carpeta_evidencias()
+    try:
+        empresas, evidencias = recorrer(frame, TABLA, cancelar, fase, destino)
+        if len(empresas) != cantidad:
+            raise RpcError("El total cambió después de la búsqueda; vuelve a consultar.")
+        return {"empresas": empresas, "evidencias": evidencias, "total": cantidad}
+    except Exception:
+        shutil.rmtree(destino, ignore_errors=True)
+        raise
+
+
+def leer_ficha(frame):
+    validar_origen(frame)
+    datos = {}
+    for label, identificador in CAMPOS.items():
+        campo = por_id(frame, identificador)
+        if campo.is_visible():
+            datos[label] = campo.input_value(timeout=5000).strip()
+    # La fecha puede ser un texto y no un input: leer únicamente la celda contigua.
+    fecha = frame.evaluate(r"""() => {
+      const form = document.getElementById('revisarFmeForm');
+      if (!form) return '';
+      const td = [...form.querySelectorAll('td')].find(x =>
+        x.children.length <= 2 && /^Fecha de inscripci[oó]n:?\s*$/i.test(x.innerText.trim()));
+      return td?.nextElementSibling?.innerText?.trim() || '';
+    }""")
+    datos["Fecha de inscripción"] = fecha
+    for i, tipo in ((0, "Física"), (1, "Moral")):
+        radio = por_id(frame, f"revisarFmeForm:tipoPersona:{i}")
+        if radio.count() == 1 and radio.is_checked():
+            datos["Tipo de persona"] = tipo
+    if not datos.get("FME") or not datos.get("Razón social"):
+        raise RpcError("La ficha no contiene los campos de identificación esperados.")
+    return datos
+
+
+def seleccionar(frame, empresa, cancelar):
+    pagina, data = leer_tabla(frame, TABLA)
+    objetivo = int(empresa["pagina"])
+    if objetivo < 1 or objetivo > pagina[1]:
+        raise RpcError("La empresa ya no está en la página registrada; actualiza coincidencias.")
+    for n in range(1, objetivo):
+        _, data = siguiente(frame, TABLA, n, pagina[1], pagina[2], cancelar)
+    filas = convertir_filas(data, TABLA, pagina[2])
+    matches = [i for i, r in enumerate(filas) if clave_empresa(r) == clave_empresa(empresa)]
+    if len(matches) != 1:
+        raise RpcError("No se pudo identificar inequívocamente la empresa; actualiza coincidencias.")
+    owner = por_id(frame, TABLA)
+    rows = owner.locator("tbody.ui-datatable-data > tr:visible")
+    if rows.count() != len(filas):
+        raise RpcError("La estructura de selección de filas cambió.")
+    fila = rows.nth(matches[0])
+    radio = fila.locator('input[type="radio"]')
+    if radio.count() != 1:
+        raise RpcError("No se encontró un selector único de la empresa.")
+    box = fila.locator(".ui-radiobutton-box:visible")
+    # Incluso la selección inicial debe recibir el clic normal del usuario.
+    (box if box.count() == 1 else radio).click(timeout=10000)
+    frame.page.wait_for_timeout(250)
+    def seleccionada():
+        try:
+            if radio.is_checked() and frame.evaluate(
+                "() => !window.PrimeFaces?.ajax?.Queue?.isEmpty || PrimeFaces.ajax.Queue.isEmpty()"
+            ):
+                if visible(frame, REVISAR) != visible(frame, PAGO):
+                    return True
+        except Exception:
+            pass
+        return None
+    esperar(frame.page, seleccionada, cancelar, "No se confirmó la selección de la empresa.", 20000)
+
+
+def revisar(frame, criterios, empresa, cancelar, fase):
+    page = frame.page
+    buscar(frame, criterios, cancelar, fase)
+    seleccionar(frame, empresa, cancelar)
+    if visible(frame, PAGO):
+        return {"estado": "RESTRINGIDA", "datos": {}, "socios": [],
+                "mensaje": "Información no disponible para consulta pública sin pago."}
+    if not visible(frame, REVISAR):
+        raise RpcError("No se detectó el botón de revisión pública.")
+    resultado = None
+    try:
+        comprobar(cancelar)
+        fase("Abriendo la ficha registral pública…")
+        por_id(frame, REVISAR).click(timeout=10000)
+        ficha = vista(page, (FME, MODAL_PAGO), cancelar)
+        if visible(ficha, MODAL_PAGO):
+            resultado = {"estado": "RESTRINGIDA", "datos": {}, "socios": [],
+                         "mensaje": "El portal requiere pago para revisar la ficha."}
+            return resultado
+        datos = leer_ficha(ficha)
+        if normal(datos["FME"]) != normal(empresa["fme"]):
+            raise RpcError("El FME de la ficha no corresponde a la empresa seleccionada.")
+        if datos.get("Oficina registral") and normal(datos["Oficina registral"]) != normal(empresa["oficina"]):
+            raise RpcError("La oficina registral de la ficha no coincide.")
+        resultado = {"estado": "PUBLICA", "datos": datos, "socios": [],
+                     "socios_estado": "NO DISPONIBLE", "mensaje": ""}
+        if not visible(ficha, BOTON_SOCIOS):
+            resultado["mensaje"] = "La ficha no ofrece un control visible para consultar socios."
+            return resultado
+        fase("Abriendo la tabla pública de socios…")
+        por_id(ficha, BOTON_SOCIOS).click(timeout=10000)
+        try:
+            modal = vista(page, (MODAL_SOCIOS, MODAL_PAGO), cancelar, 30000)
+            if visible(modal, MODAL_PAGO):
+                resultado["mensaje"] = "La consulta de socios requiere pago."
+                resultado["socios_estado"] = "RESTRINGIDA"
+                return resultado
+            socios, _ = recorrer(modal, SOCIOS, cancelar, fase)
+            resultado["socios"] = socios
+            resultado["socios_estado"] = "COMPLETA"
+        except Exception as exc:
+            resultado["socios_estado"] = "INCOMPLETA"
+            resultado["mensaje"] = str(exc) if isinstance(exc, RpcError) else "No se completó la lectura de la tabla de socios."
+        return resultado
+    finally:
+        # Nunca aceptar, continuar ni interactuar con un procedimiento de pago.
+        # Solo cerrar el diálogo conocido y regresar mediante el control observado.
+        try:
+            for f in page.frames:
+                if f.name.startswith("__siger_consultas_worker_"):
+                    continue
+                try:
+                    validar_origen(f)
+                except Exception:
+                    continue
+                if visible(f, MODAL_PAGO):
+                    cerrar = por_id(f, MODAL_PAGO).locator(".ui-dialog-titlebar-close:visible")
+                    if cerrar.count() == 1:
+                        cerrar.click(timeout=5000)
+                if visible(f, MODAL_SOCIOS) and visible(f, CERRAR_SOCIOS):
+                    por_id(f, CERRAR_SOCIOS).click(timeout=5000)
+                    por_id(f, MODAL_SOCIOS).wait_for(state="hidden", timeout=10000)
+                if visible(f, FME) and visible(f, REGRESAR):
+                    por_id(f, REGRESAR).click(timeout=10000)
+                    vista(page, (BUSCAR,), threading.Event(), 30000)
+                    break
+        except Exception:
+            if resultado is not None:
+                resultado["aviso_regreso"] = "No se confirmó el regreso al buscador. Regresa manualmente en Chrome."

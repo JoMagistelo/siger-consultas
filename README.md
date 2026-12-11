@@ -1,10 +1,10 @@
-# Sistema de Consultas de Información · v1.0.2
+# Sistema de Consultas de Información · v1.1.0
 
-## Interfaz Flet DGEC · 1.0.2
+## Interfaz Flet DGEC · 1.1.0
 
 La interfaz predeterminada ahora usa Flet, con encabezado institucional, paleta y componentes compactos de la familia DGEC. SIGER y Nómina APF mantienen motores independientes y sus resultados al cambiar de pestaña. El botón **Importar Archivo** se reserva, deshabilitado, para la futura lectura del Excel de Estado de Cuenta Engine; por ahora se pueden pegar listas o reutilizar personas de SIGER en Nómina APF. La interfaz anterior sigue disponible con `python app.py --legacy-ui` para comparación y conserva su importación genérica.
 
-Para probar en Windows: ejecuta `INSTALAR.bat` y luego `INICIAR.bat`. En Flet, pulsa el lápiz de la fila, selecciona el campo y guarda con Enter o Guardar. Haz doble clic en una fila para abrir los detalles del registro (en RPC la ficha queda reservada para la futura extracción). Las tablas muestran hasta 80 filas por página; los botones de paginación no limitan las consultas ni la exportación. Los resultados de Nómina se abren con doble clic o seleccionando una fila y pulsando Ver coincidencias. Las tarjetas KPI de ambas pestañas filtran la tabla; un segundo clic sobre la misma tarjeta quita el filtro. Los totales y el Excel conservan el lote completo. Los indicadores de sesión RPC son verde (formulario detectado), ámbar (esperando) y gris (desconectada).
+Para probar en Windows: ejecuta `INSTALAR.bat` y luego `INICIAR.bat`. En Flet, pulsa el lápiz de la fila, selecciona el campo y guarda con Enter o Guardar. Haz doble clic en una fila para abrir los detalles del registro (en RPC se recuperan las coincidencias, evidencias y fichas bajo demanda). Las tablas muestran hasta 80 filas por página; los botones de paginación no limitan las consultas ni la exportación. Los resultados de Nómina se abren con doble clic o seleccionando una fila y pulsando Ver coincidencias. Las tarjetas KPI de ambas pestañas filtran la tabla; un segundo clic sobre la misma tarjeta quita el filtro. Los totales y el Excel conservan el lote completo. Los indicadores de sesión RPC son verde (formulario detectado), ámbar (esperando) y gris (desconectada).
 
 
 
@@ -52,6 +52,17 @@ El informe se guarda en `%LOCALAPPDATA%\SIGERConsultas\Diagnostico\rpc_estructur
 Solo se intenta registrar estructura de tablas, controles, encabezados de una lista permitida, paginadores, referencias de componentes PrimeFaces declaradas y banderas de avisos. No se capturan valores de formularios, textos de las filas, HTML completo, cookies, tokens, capturas de pantalla ni tráfico de red. Los identificadores de elementos también pueden contener datos inesperados: revisar el JSON y suprimir cualquier dato sensible antes de compartirlo. No compartir perfiles, HAR, credenciales ni expedientes. La captura de una pantalla no demuestra por sí sola que se hayan identificado todos los controles.
 
 `VALIDAR.bat` ejecuta las pruebas unitarias sin contactar SIGER. `VALIDAR.bat --browser` añade una prueba sintética de la estructura y privacidad con Chromium instalado. No modifica el motor de consultas ni la versión de la aplicación.
+
+## Consulta detallada del RPC (1.1.0)
+
+1. Conecta Chrome y realiza el lote como hasta ahora. Se conserva el motor rápido, incluida la opción beta; el conteo inicial no descarga empresas ni socios.
+2. Termina el lote y haz doble clic en un registro ENCONTRADO. La aplicación repite exclusivamente ese criterio mediante el formulario normal del portal, recorre las páginas de empresas y captura las tablas originales. Verifica encabezados, total y avance de página; una lectura incompleta se informa como error.
+3. Filtra por FME, razón social u oficina. Selecciona una empresa y pulsa Revisar. Se vuelve a localizar la fila por FME, razón social y oficina. Si SIGER indica que requiere pago, se conserva la coincidencia y se muestra la restricción; no se pulsa el botón de pago ni se solicita el contenido restringido.
+4. En una ficha pública se recuperan los campos generales visibles y, cuando está disponible, la tabla de socios completa. Ver socios permite filtrar nombres, apellidos y RFC que el portal muestre. RFC vacío no equivale a inexistencia; una coincidencia de nombre no confirma identidad. CURP y fecha de nacimiento se excluyen. Los campos complementarios de socios están disponibles en la descripción emergente de la fila. Los actos y PDF no se descargan en esta versión.
+5. Regresar vuelve al listado local. Las fichas y empresas se conservan en memoria durante la sesión; Actualizar repite el criterio y descarta el caché de sus fichas. Las capturas se guardan en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC; se consultan mediante Evidencias. No se suben a GitHub ni se modifica el Excel actual.
+6. No manipules la ventana SIGER mientras se recuperan detalles. Si caduca la sesión, reconecta manualmente. Cancelar espera a que finalice la operación en curso. No se modifican Nómina APF, CAPTCHA, permisos, límites del portal ni el flujo de compilación.
+
+Validar con `VALIDAR.bat` y, si Chromium está instalado, `VALIDAR.bat --browser`. El recorrido real debe verificarse en Windows con una consulta autorizada; los controles de paginación se validan con su estado visible y pueden necesitar ajuste si SIGER cambia.
 
 ## Seguridad y límites
 
