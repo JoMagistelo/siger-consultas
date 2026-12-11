@@ -1,7 +1,10 @@
 """Modal Flet de coincidencias, ficha y socios del RPC (datos en memoria de sesión)."""
 from __future__ import annotations
 
+import asyncio
 import os
+import shutil
+import subprocess
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
@@ -15,6 +18,39 @@ EMP_COLS = [("FME", 90), ("Nombre / Razón social", 340), ("Oficina registral", 
 SOC_PAGE_SIZE = 100
 SOC_COLS = [("Nombre(s)", 130), ("Paterno", 115), ("Materno", 115),
             ("RFC", 130), ("Estatus", 90), ("Nacionalidad", 95)]
+
+
+def copiar_png_windows(archivo):
+    """Copiar una imagen (no la ruta) al portapapeles nativo de Windows."""
+    if os.name != "nt":
+        raise OSError("El portapapeles de imágenes requiere Windows.")
+    archivo = Path(archivo).resolve(strict=True)
+    env = dict(os.environ, SIGER_EVIDENCIA_PNG=str(archivo))
+    # La ruta viaja por entorno, nunca se interpola dentro del código PowerShell.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$imagen = [System.Drawing.Image]::FromFile($env:SIGER_EVIDENCIA_PNG)
+try {
+    $bitmap = [System.Drawing.Bitmap]::new($imagen)
+    try {
+        $data = [System.Windows.Forms.DataObject]::new()
+        $data.SetImage($bitmap)
+        [System.Windows.Forms.Clipboard]::SetDataObject($data, $true, 5, 150)
+    } finally { $bitmap.Dispose() }
+} finally { $imagen.Dispose() }
+"""
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+                   env=env, check=True, timeout=20, capture_output=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def guardar_png_original(origen, destino):
+    """Exportar exactamente los bytes de la evidencia original."""
+    origen, destino = Path(origen), Path(destino)
+    if origen.resolve() != destino.resolve():
+        shutil.copyfile(origen, destino)
 
 
 class RpcView:
@@ -259,6 +295,35 @@ class RpcView:
         self.evidence_index = max(0, min(len(self.lista["evidencias"]) - 1, self.evidence_index + delta))
         self.render("evidencias")
 
+    def evidencia_actual(self):
+        return Path(self.lista["evidencias"][self.evidence_index])
+
+    async def copy_evidence(self, e):
+        archivo = self.evidencia_actual()
+        try:
+            await asyncio.to_thread(copiar_png_windows, archivo)
+        except (OSError, subprocess.SubprocessError):
+            ui.notice(self.page, "Evidencia", "No se pudo copiar la imagen. Puedes descargar el PNG original.")
+        else:
+            ui.notice(self.page, "Evidencia", "Imagen copiada. Puedes pegarla directamente en Word.")
+
+    async def download_evidence(self, e):
+        archivo = self.evidencia_actual()
+        try:
+            destino = await ft.FilePicker().save_file(
+                dialog_title="Guardar evidencia original",
+                file_name=f"RPC_evidencia_{self.evidence_index + 1:03d}.png",
+                file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["png"])
+            if not destino:
+                return
+            if not destino.lower().endswith(".png"):
+                destino += ".png"
+            await asyncio.to_thread(guardar_png_original, archivo, destino)
+        except (OSError, RuntimeError, ValueError):
+            ui.notice(self.page, "Evidencia", "No se pudo guardar el PNG original.")
+        else:
+            ui.notice(self.page, "Evidencia", "PNG original guardado correctamente.")
+
     async def open_evidence(self, e):
         try:
             archivo = Path(self.lista["evidencias"][self.evidence_index])
@@ -370,13 +435,14 @@ class RpcView:
                 self.rows = ft.ListView(expand=True, spacing=2)
                 content.extend([self.search, ui.table_header(EMP_COLS), self.rows])
                 self.fill_empresas(filtro_anterior)
-                self.review = ui.button("Revisar", self.review_company, disabled=self.empresa is None)
+                self.review = ft.OutlinedButton(content="Ver detalle de la empresa", on_click=self.review_company, disabled=self.empresa is None)
                 ficha = self.fichas.get((self.key, clave_empresa(self.empresa))) if self.empresa else None
                 self.direct_socios = ui.button("Ver socios", self.show_local_partners, disabled=not (ficha and ficha.get("socios")))
-                actions = [ft.OutlinedButton(content="Actualizar", on_click=self.update_list, disabled=self.panel.running or not self.panel.connected),
-                           ft.OutlinedButton(content="Evidencias", on_click=self.show_evidences,
-                                             disabled=not self.lista["evidencias"]),
-                           self.review, self.direct_socios, *actions]
+                actions = [ft.IconButton(icon=ft.Icons.REFRESH, tooltip="Actualizar coincidencias",
+                                         on_click=self.update_list, disabled=self.panel.running or not self.panel.connected),
+                           self.direct_socios, self.review,
+                           ft.OutlinedButton(content="Ver evidencia", on_click=self.show_evidences,
+                                             disabled=not self.lista["evidencias"]), *actions]
         elif view == "ficha":
             content.extend([ft.Text(self.empresa["razon"], size=14, weight=ft.FontWeight.BOLD, selectable=True),
                             ft.Text(f"FME {self.empresa['fme']} · {self.empresa['oficina']}", size=11)])
@@ -418,7 +484,8 @@ class RpcView:
             self.socios_next = ft.IconButton(icon=ft.Icons.CHEVRON_RIGHT, on_click=partial(self.move_socios, 1))
             content.extend([self.search, ft.Row([self.socios_count, self.socios_prev, self.socios_next]), ui.table_header(SOC_COLS), self.rows])
             self.fill_socios(filtro_anterior)
-            actions.insert(0, ft.OutlinedButton(content="Ficha registral", on_click=self.show_ficha))
+            actions.insert(0, ft.OutlinedButton(content="Ver detalle de la empresa", on_click=self.show_ficha))
+            actions.insert(0, ft.OutlinedButton(content="Regresar a empresas", on_click=self.back, disabled=self.busy))
         elif view == "evidencias":
             evidencias = self.lista["evidencias"]
             idx = self.evidence_index
@@ -433,7 +500,9 @@ class RpcView:
             except OSError:
                 content.append(ft.Text("El archivo local de evidencia no está disponible.", color=ui.DANGER))
             actions = [ft.OutlinedButton(content="Regresar", on_click=self.back),
-                       ft.OutlinedButton(content="Abrir PNG original", on_click=self.open_evidence),
+                       ft.IconButton(icon=ft.Icons.OPEN_IN_NEW, tooltip="Abrir PNG original", on_click=self.open_evidence),
+                       ft.OutlinedButton(content="Copiar imagen", on_click=self.copy_evidence),
+                       ui.button("Descargar PNG", self.download_evidence),
                        ft.IconButton(icon=ft.Icons.CHEVRON_LEFT, disabled=idx == 0,
                                      on_click=partial(self.move_evidence, -1)),
                        ft.IconButton(icon=ft.Icons.CHEVRON_RIGHT, disabled=idx+1 == len(evidencias),
