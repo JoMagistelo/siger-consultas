@@ -127,7 +127,7 @@ class TestMigration(unittest.TestCase):
             siger.drain()
             self.assertEqual(siger.session_light.bgcolor, color)
             self.assertEqual(siger.connected, connected)
-        self.assertEqual(VERSION, "1.0.2")
+        self.assertEqual(VERSION, "1.1.0")
 
     def test_filtered_pagination(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
