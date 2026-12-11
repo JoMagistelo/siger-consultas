@@ -178,5 +178,44 @@ class TestMigration(unittest.TestCase):
         self.assertGreaterEqual(siger.toolbar.spacing, 8)
 
 
+    def test_rpc_details_flow_and_cache(self):
+        page = Mock()
+        _, siger, _ = build_workspace(page, FakeWorker)
+        siger.input.value = "PERSONA FICTICIA PRUEBA"
+        siger.prepare()
+        siger.records[0].estado = "ENCONTRADO"
+        siger.records[0].registros = 1
+        asyncio.run(siger.details(0, None))
+        action, datos = siger.comandos.get_nowait()
+        self.assertEqual(action, "rpc_listar")
+        self.assertTrue(siger.rpc.busy)
+        empresa = {"fme": "001", "razon": "EMPRESA FICTICIA", "oficina": "OFICINA", "pagina": 1}
+        siger.avisos.put(("rpc_resultado", {"solicitud": datos["solicitud"], "accion": action,
+                         "detalle": {"empresas": [empresa], "evidencias": [], "total": 1}}))
+        siger.drain()
+        self.assertFalse(siger.rpc.busy)
+        self.assertEqual(siger.rpc.view, "empresas")
+        asyncio.run(siger.rpc.choose(empresa, None))
+        asyncio.run(siger.rpc.review_company(None))
+        action, datos = siger.comandos.get_nowait()
+        self.assertEqual(action, "rpc_revisar")
+        self.assertEqual(datos["empresa"]["fme"], "001")
+        siger.avisos.put(("rpc_resultado", {"solicitud": datos["solicitud"], "accion": action,
+                         "detalle": {"estado": "PUBLICA", "datos": {"FME": "001"},
+                                     "socios": [{"nombre": "SOCIO FICTICIO", "paterno": "PRUEBA",
+                                                 "materno": "", "rfc": "", "estatus": "Activo"}],
+                                     "socios_estado": "COMPLETA", "mensaje": ""}}))
+        siger.drain()
+        self.assertEqual(siger.rpc.view, "ficha")
+        asyncio.run(siger.rpc.show_partners(None))
+        self.assertEqual(siger.rpc.socios_count.value, "1 de 1 registros")
+        siger.rpc.fill_socios("NO EXISTE")
+        self.assertEqual(siger.rpc.socios_count.value, "0 de 1 registros")
+        asyncio.run(siger.rpc.back(None))
+        asyncio.run(siger.rpc.review_company(None))
+        self.assertEqual(siger.rpc.view, "ficha")
+        self.assertTrue(siger.comandos.empty())
+
+
 if __name__ == "__main__":
     unittest.main()
