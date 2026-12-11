@@ -19,3 +19,7 @@ resultados*/
 dist/
 build/
 *.spec
+
+# Informes de diagnóstico locales; no versionar aunque se copien al proyecto.
+rpc_estructura*.json
+Diagnostico/
