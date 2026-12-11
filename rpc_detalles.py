@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -315,8 +316,14 @@ def listar(frame, criterios, cancelar, fase):
     if not cantidad:
         return {"empresas": [], "evidencias": [], "total": 0}
     destino = carpeta_evidencias()
-    empresas, evidencias = recorrer(frame, TABLA, cancelar, fase, destino)
-    return {"empresas": empresas, "evidencias": evidencias, "total": cantidad}
+    try:
+        empresas, evidencias = recorrer(frame, TABLA, cancelar, fase, destino)
+        if len(empresas) != cantidad:
+            raise RpcError("El total cambió después de la búsqueda; vuelve a consultar.")
+        return {"empresas": empresas, "evidencias": evidencias, "total": cantidad}
+    except Exception:
+        shutil.rmtree(destino, ignore_errors=True)
+        raise
 
 
 def leer_ficha(frame):
