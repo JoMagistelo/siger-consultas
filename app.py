@@ -347,8 +347,10 @@ class Navegador(threading.Thread):
                                 rpc_activa = None
                                 if not reutilizar:
                                     fase('Restaurando vista de una consulta anterior…')
+                                def avance(parcial):
+                                    self.enviar('rpc_parcial', solicitud=solicitud, detalle=parcial)
                                 detalle = revisar(pagina, datos['criterios'], datos['empresa'],
-                                                  self.cancelar, fase, reutilizar=reutilizar)
+                                                  self.cancelar, fase, reutilizar=reutilizar, avance=avance)
                                 rpc_activa = clave
                             self.enviar('rpc_resultado', solicitud=solicitud, accion=accion, detalle=detalle)
                         except Exception as exc:
