@@ -279,7 +279,9 @@ class Navegador(threading.Thread):
                                 self.enviar('error', texto=str(exc))
                         ultimo = 0
                     elif accion == 'consultar_con_detalles':
-                        from rpc_detalles import buscar, listar, RpcError
+                        from rpc_detalles import buscar, listar, RpcError, extraccion_automatica, precargar_fichas
+                        limite = datos['limite'] if isinstance(datos, dict) else 10
+                        pendientes = datos['pendientes'] if isinstance(datos, dict) else datos
                         contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
                         pagina = self.localizar(contextos)
                         if not pagina:
@@ -287,7 +289,7 @@ class Navegador(threading.Thread):
                             self.enviar('fin')
                             continue
                         self.enviar('estado', valor='CONSULTANDO')
-                        for grupo in agrupar_pendientes(datos):
+                        for grupo in agrupar_pendientes(pendientes):
                             if self.cancelar.is_set():
                                 break
                             criterio = grupo[0][1].criterios()
@@ -295,6 +297,7 @@ class Navegador(threading.Thread):
                             rpc_activa = None
                             rpc_listas.pop(clave, None)
                             cantidad = None
+                            detalle = None
                             for indice, _ in grupo:
                                 self.enviar('trabajando', indice=indice)
                             def fase(texto):
@@ -316,9 +319,19 @@ class Navegador(threading.Thread):
                                     mensaje = 'Listado no recuperado: ' + mensaje
                             for indice, _ in grupo:
                                 self.enviar('fila', indice=indice, estado=estado, cantidad=cantidad, mensaje=mensaje)
+                            if detalle is not None and extraccion_automatica(cantidad, limite):
+                                def localizar_actual():
+                                    return self.localizar(contextos)
+                                def publicar(empresa, ficha):
+                                    self.enviar('rpc_ficha_auto', criterios=criterio,
+                                                empresa=empresa, detalle=ficha)
+                                precargar_fichas(localizar_actual, criterio, detalle,
+                                                 self.cancelar, fase, publicar)
                             if self.cancelar.wait(0.6):
                                 break
-                            if not self.pagina_lista(pagina):
+                            pagina = self.localizar(contextos)
+                            if not pagina:
+                                self.enviar('error', texto='No se recuperó la vista del buscador. Las consultas restantes quedan pendientes.')
                                 break
                         self.enviar('fin')
                         ultimo = 0
