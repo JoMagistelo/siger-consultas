@@ -212,7 +212,7 @@ def carpeta_evidencias():
     return destino
 
 
-def recorrer(frame, tabla, cancelar, fase, destino=None):
+def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None):
     (actual, paginas, total), data = leer_tabla(frame, tabla)
     if actual != 1:
         raise RpcError("La extracción debe comenzar en la primera página.")
@@ -233,6 +233,8 @@ def recorrer(frame, tabla, cancelar, fase, destino=None):
             por_id(frame, tabla).screenshot(path=str(archivo), timeout=15000, animations="disabled")
             evidencias.append(str(archivo))
         filas.extend(actuales)
+        if avance is not None:
+            avance(list(filas), total)
         if numero < paginas:
             _, data = siguiente(frame, tabla, numero, paginas, total, cancelar)
     if len(filas) != total:
@@ -305,7 +307,7 @@ def buscar(frame, criterios, cancelar, fase):
             pass
         return None
     try:
-        esperar(frame.page, preparada, cancelar, "No se confirmó la actualización de resultados.")
+        esperar(frame.page, preparada, cancelar, "El servidor respondió pero no se confirmó la actualización visible de resultados.", 15000)
     finally:
         try:
             frame.evaluate("() => { window.__rpcObservador?.disconnect(); delete window.__rpcObservador; delete window.__rpcTablaAnterior; }")
@@ -413,7 +415,7 @@ def seleccionar(frame, empresa, cancelar):
     esperar(frame.page, seleccionada, cancelar, "No se confirmó la selección de la empresa.", 20000)
 
 
-def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False):
+def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avance=None):
     page = frame.page
     if not reutilizar:
         buscar(frame, criterios, cancelar, fase)
@@ -443,6 +445,9 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False):
         if not visible(ficha, BOTON_SOCIOS):
             resultado["mensaje"] = "La ficha no ofrece un control visible para consultar socios."
             return resultado
+        resultado["socios_estado"] = "CARGANDO"
+        if avance is not None:
+            avance(dict(resultado))
         fase("Abriendo la tabla pública de socios…")
         por_id(ficha, BOTON_SOCIOS).click(timeout=10000)
         try:
@@ -451,7 +456,12 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False):
                 resultado["mensaje"] = "La consulta de socios requiere pago."
                 resultado["socios_estado"] = "RESTRINGIDA"
                 return resultado
-            socios, _ = recorrer(modal, SOCIOS, cancelar, fase)
+            def socios_parciales(filas, total):
+                resultado["socios"] = filas
+                resultado["socios_total"] = total
+                if avance is not None:
+                    avance(dict(resultado))
+            socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales)
             resultado["socios"] = socios
             resultado["socios_estado"] = "COMPLETA"
         except Exception as exc:
