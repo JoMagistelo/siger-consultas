@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, patch
 
 from rpc_detalles import (TABLA, SOCIOS, RpcError, leer_paginador, convertir_filas,
                           recorrer, revisar, listar, vista_coincide, PAGO, REVISAR,
-                          extraccion_automatica, precargar_fichas, capturar_evidencia)
+                          extraccion_automatica, precargar_fichas, capturar_evidencia,
+                          ampliar_pagina_socios, recorrer_socios)
 
 EMP_HEADER = ["", "FME", "Nombre/Razón Social", "Oficina Registral"]
 SOC_HEADER = ["Estatus", "Nacionalidad", "Nombre", "Apellido paterno", "Apellido materno",
@@ -169,6 +170,55 @@ class RpcTests(unittest.TestCase):
         elemento.scroll_into_view_if_needed.assert_called_once()
         elemento.screenshot.assert_called_once_with(path="prueba.png", timeout=15000,
                                                     animations="disabled", scale="css")
+
+
+    def test_socios_sin_selector_publico_no_modifica_paginacion(self):
+        frame = MagicMock()
+        selector = frame.locator.return_value.locator.return_value
+        selector.count.return_value = 0
+        estado = (1, 27, 262)
+        data = {"rows": [None] * 10}
+        with patch("rpc_detalles.validar_origen"):
+            self.assertEqual(ampliar_pagina_socios(frame, estado, data, threading.Event(), lambda _: None),
+                             (estado, data))
+        selector.select_option.assert_not_called()
+
+    def test_socios_elige_opcion_publica_suficiente(self):
+        frame = MagicMock()
+        selector = frame.locator.return_value.locator.return_value
+        selector.count.return_value = 1
+        selector.is_enabled.return_value = True
+        selector.evaluate.return_value = [{"value": str(n), "size": n} for n in (10, 50, 300, 500)]
+        estado, data = (1, 27, 262), {"rows": [None] * 10}
+        nuevo, contenido = (1, 1, 262), {"rows": [None] * 262}
+        with patch("rpc_detalles.validar_origen"), \
+             patch("rpc_detalles.leer_tabla", return_value=(nuevo, contenido)):
+            self.assertEqual(ampliar_pagina_socios(frame, estado, data, threading.Event(), lambda _: None),
+                             (nuevo, contenido))
+        selector.select_option.assert_called_once_with(value="300", timeout=10000)
+
+    def test_socios_mide_ajax_sin_guardar_datos_de_red(self):
+        frame = MagicMock()
+        estado, data = (1, 2, 20), {"rows": [None] * 10}
+        def recorrido(*args, **kwargs):
+            listener = frame.page.on.call_args.args[1]
+            for method, url, tipo in (
+                    ("POST", "https://rpc.economia.gob.mx/siger2/ficticio", "xhr"),
+                    ("GET", "https://rpc.economia.gob.mx/siger2/ficticio", "xhr"),
+                    ("POST", "https://otro.example/", "xhr")):
+                req = MagicMock()
+                req.method, req.url, req.resource_type = method, url, tipo
+                listener(req)
+            return [{"nombre": "FICTICIO"}] * 20, []
+        with patch("rpc_detalles.leer_tabla", return_value=(estado, data)), \
+             patch("rpc_detalles.ampliar_pagina_socios", return_value=(estado, data)), \
+             patch("rpc_detalles.recorrer", side_effect=recorrido):
+            socios, metricas = recorrer_socios(frame, threading.Event(), lambda _: None)
+        self.assertEqual(len(socios), 20)
+        self.assertEqual(metricas["paginas"], 2)
+        self.assertEqual(metricas["post_ajax"], 1)
+        self.assertEqual(set(metricas), {"paginas", "post_ajax", "segundos"})
+        frame.page.remove_listener.assert_called_once_with("request", frame.page.on.call_args.args[1])
 
 
 @unittest.skipUnless(os.getenv("RPC_BROWSER_TEST") == "1", "Integración Chromium opcional")
