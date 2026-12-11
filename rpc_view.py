@@ -258,6 +258,8 @@ class RpcView:
                     content.append(ft.Text(self.ficha["mensaje"], size=10, color=ui.DANGER))
                 actions.insert(0, ui.button("Ver socios", self.show_partners,
                                             disabled=not self.ficha.get("socios")))
+            if self.busy:
+                content.append(ft.ProgressBar(color=ui.GREEN))
             if self.ficha.get("aviso_regreso"):
                 content.append(ft.Text(self.ficha["aviso_regreso"], size=10, color=ui.DANGER))
             actions.insert(0, ft.OutlinedButton(content="Regresar", on_click=self.back, disabled=self.busy))
