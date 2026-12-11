@@ -379,7 +379,10 @@ class SigerPanel(Panel):
                 self.rpc.event(kind, data)
             elif kind == "estado":
                 value = data["valor"]
-                self.connected = value in ("ACTIVA", "CONSULTANDO")
+                conectado = value in ("ACTIVA", "CONSULTANDO")
+                if conectado != self.connected:
+                    self.rpc.fin_lote()
+                self.connected = conectado
                 self.session.value = "CONECTADA" if self.connected else value
                 self.session.color = ui.GREEN if self.connected else ui.GOLD if value == "ESPERANDO" else ft.Colors.ON_SURFACE_VARIANT
                 self.session_light.bgcolor = "#22C55E" if self.connected else "#F59E0B" if value == "ESPERANDO" else "#9CA3AF"
@@ -394,6 +397,8 @@ class SigerPanel(Panel):
                 if not 0 <= i < len(self.records):
                     continue
                 r = self.records[i]
+                if self.rpc.registro is r and self.rpc.dialog is not None:
+                    self.rpc.cambio_local = True
                 if kind == "trabajando":
                     r.estado = "CONSULTANDO"
                 else:
@@ -413,6 +418,7 @@ class SigerPanel(Panel):
             self.status.value = "El motor del navegador se cerró. Reinicia la aplicación."
             dirty = True
         if dirty:
+            self.rpc.actualizar_abierto()
             self.refresh(update=False)
         return dirty
 
