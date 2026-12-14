@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from core import analizar_xml
+from rpc_transporte import solicitud, socios_completos_respuesta
 
 TABLA = "formValores:dataTableCaratula"
 SOCIOS = "formAltaSocio:tablaSocios"
@@ -222,8 +223,8 @@ def capturar_evidencia(frame, tabla, archivo):
                         scale="css")
 
 
-def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None):
-    (actual, paginas, total), data = leer_tabla(frame, tabla)
+def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None):
+    (actual, paginas, total), data = inicial if inicial is not None else leer_tabla(frame, tabla)
     if actual != 1:
         raise RpcError("La extracción debe comenzar en la primera página.")
     filas, evidencias = [], []
@@ -461,6 +462,12 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
         if avance is not None:
             avance(dict(resultado))
         fase("Abriendo la tabla pública de socios…")
+        respuestas = []
+        def observar(request):
+            meta = solicitud(request)
+            if meta and meta["operacion"] == "abrir_socios":
+                respuestas.append(request)
+        page.on("requestfinished", observar)
         try:
             por_id(ficha, BOTON_SOCIOS).click(timeout=10000)
             modal = vista(page, (MODAL_SOCIOS, MODAL_PAGO), cancelar, 30000)
@@ -473,12 +480,29 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                 resultado["socios_total"] = total
                 if avance is not None:
                     avance(dict(resultado))
-            socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales)
+            inicial = leer_tabla(modal, SOCIOS)
+            estado, data = inicial
+            primeras = convertir_filas(data, SOCIOS, estado[2])
+            comprobar(cancelar)
+            socios = None
+            if estado[0] == 1:
+                socios = socios_completos_respuesta(respuestas, ficha, estado[2], primeras,
+                                                    convertir_filas, data["header"])
+            if socios is not None:
+                fase(f"SIGER entregó {len(socios)} socios en su respuesta inicial; no se recorren páginas.")
+                resultado["origen_socios"] = "RESPUESTA_XML"
+                socios_parciales(socios, estado[2])
+            else:
+                resultado["origen_socios"] = "PAGINACION_PORTAL"
+                socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales,
+                                      inicial=inicial)
             resultado["socios"] = socios
             resultado["socios_estado"] = "COMPLETA"
         except Exception as exc:
             resultado["socios_estado"] = "INCOMPLETA"
             resultado["mensaje"] = str(exc) if isinstance(exc, RpcError) else "No se completó la lectura de la tabla de socios."
+        finally:
+            page.remove_listener("requestfinished", observar)
         return resultado
     finally:
         # Nunca aceptar, continuar ni interactuar con un procedimiento de pago.
