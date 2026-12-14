@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from core import analizar_xml
 from rpc_transporte import solicitud, socios_completos_respuesta
-from rpc_ajax import solicitar_pagina, estado_pagina
+from rpc_ajax import solicitar_pagina, estado_pagina, busqueda_nativa
 
 TABLA = "formValores:dataTableCaratula"
 SOCIOS = "formAltaSocio:tablaSocios"
@@ -323,8 +323,13 @@ def buscar(frame, criterios, cancelar, fase):
     }""", TABLA)
     # Usar el clic nativo para que PrimeFaces aplique su propia respuesta y ViewState.
     fase("Esperando respuesta de la búsqueda de SIGER…")
-    with frame.page.expect_response(respuesta_busqueda, timeout=TIMEOUT) as evento:
-        por_id(frame, BUSCAR).click(timeout=10000)
+    nativa = busqueda_nativa(frame)
+    with frame.page.expect_response(lambda r: respuesta_busqueda(r) and r.request.frame == frame, timeout=TIMEOUT) as evento:
+        if nativa:
+            if not busqueda_nativa(frame, ejecutar=True):
+                raise RpcError("La vista cambió antes de despachar la búsqueda AJAX.")
+        else:
+            por_id(frame, BUSCAR).click(timeout=10000)
     respuesta = evento.value
     if respuesta.status != 200:
         raise RpcError(f"El RPC respondió HTTP {respuesta.status}.")
@@ -558,27 +563,36 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                     por_id(f, MODAL_SOCIOS).wait_for(state="hidden", timeout=10000)
                 if visible(f, FME) and visible(f, REGRESAR):
                     por_id(f, REGRESAR).click(timeout=10000)
-                    vista(page, (BUSCAR,), threading.Event(), 30000)
+                    regreso = vista(page, (BUSCAR,), threading.Event(), 30000)
+                    if resultado is not None:
+                        resultado["retorno_confirmado"] = visible(regreso, TABLA)
                     break
         except Exception:
             if resultado is not None:
                 resultado["aviso_regreso"] = "No se confirmó el regreso al buscador. Regresa manualmente en Chrome."
 
 
-def vista_coincide(frame, criterios, lista):
+def vista_coincide(frame, criterios, lista, *, permitir_formulario_limpio=False):
     """Reutilizar solo una vista viva que conserva el criterio y las filas guardadas."""
     try:
         validar_origen(frame)
         if visible(frame, MODAL_PAGO) or not visible(frame, TABLA):
             return False
+        valores = []
         for campo, valor in (("rsocial", criterios["razon"]), ("nombre", criterios["nombre"]),
                              ("apellido_paterno", criterios["paterno"]), ("apellido_materno", criterios["materno"])):
             control = por_id(frame, "formValores:" + campo)
             cantidad = control.count()
             if cantidad == 0 and not valor.strip():
                 continue
-            if cantidad != 1 or normal(control.input_value(timeout=2000)) != normal(valor):
+            if cantidad != 1:
                 return False
+            valores.append((normal(control.input_value(timeout=2000)), normal(valor)))
+        # Solo tras nuestro propio regreso confirmado: algunos formularios
+        # limpian los criterios, pero conservan la tabla del mismo resultado.
+        if any(a != b for a, b in valores) and not (
+                permitir_formulario_limpio and valores and all(not a for a, _ in valores)):
+            return False
         estado, data = leer_tabla(frame, TABLA)
         actual, _, total = estado
         if total != lista["total"]:
@@ -604,6 +618,7 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
     Los resultados parciales se entregan incluso si se interrumpe el recorrido.
     """
     empresas = lista["empresas"]
+    retorno = False
     for i, empresa in enumerate(empresas, 1):
         if cancelar.is_set():
             break
@@ -616,6 +631,7 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             break
         fase(f"Revisando ficha {i}/{len(empresas)}…")
         parcial = None
+        reutilizar = False
 
         def avance(datos):
             nonlocal parcial
@@ -623,7 +639,8 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             publicar(empresa, datos)
 
         try:
-            reutilizar = vista_coincide(frame, criterios, lista)
+            reutilizar = vista_coincide(frame, criterios, lista, permitir_formulario_limpio=True) if retorno else vista_coincide(frame, criterios, lista)
+            retorno = False
             if not reutilizar:
                 fase(f"Restaurando resultados para ficha {i}/{len(empresas)}…")
             ficha = revisar(frame, criterios, empresa, cancelar, fase,
@@ -633,6 +650,7 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             ficha["socios_estado"] = "INCOMPLETA" if parcial else "ERROR"
             ficha["mensaje"] = str(exc)[:220] if isinstance(exc, RpcError) else "No se completó la ficha."
         publicar(empresa, ficha)
+        retorno = ficha.get("retorno_confirmado", False) or (reutilizar and ficha.get("estado") == "RESTRINGIDA")
         if ficha.get("aviso_regreso"):
             fase("No se confirmó el regreso al buscador; las fichas restantes quedan pendientes.")
             break
