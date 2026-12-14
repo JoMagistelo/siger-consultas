@@ -82,7 +82,8 @@ def main():
                         help="Probar exclusivamente la petición AJAX original y contar sus filas")
     args = parser.parse_args()
     from playwright.sync_api import sync_playwright
-    destino = Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir())) / "SIGERConsultas" / "Diagnostico" / "rpc_transporte.json"
+    nombre = "rpc_transporte_directo.json" if args.directo else "rpc_transporte.json"
+    destino = Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir())) / "SIGERConsultas" / "Diagnostico" / nombre
     print("Diagnóstico de respuestas de SIGER. No reproduce solicitudes ni modifica la página.")
     print("Inicia sesión manualmente y entra a Consulta pública, sin buscar todavía.")
     print("El informe contiene conteos y tiempos; no guarda datos de filas, nombres, tokens ni tráfico bruto.")
@@ -132,7 +133,10 @@ def main():
                         break
                     for pg in contexto.pages:
                         if not pg.is_closed():
-                            pg.wait_for_timeout(350)
+                            try:
+                                pg.wait_for_timeout(350)
+                            except Exception:
+                                pass
                     if opcion == "s":
                         muestras.append({"paso": clave, "omitido": True})
                         pendientes.clear()
