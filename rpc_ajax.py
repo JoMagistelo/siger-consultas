@@ -5,7 +5,7 @@ después de haberla despachado. El cliente del portal conserva el ViewState.
 """
 from __future__ import annotations
 
-from rpc_transporte import EMPRESAS, SOCIOS, filas_xml, origen_rpc, solicitud
+from rpc_transporte import EMPRESAS, SOCIOS, filas_xml, origen_rpc, solicitud, updates_xml
 
 # El widget tiene que existir en la página visible y pertenecer a la tabla.
 # setPage recibe un índice base cero y genera el AJAX ordinario del paginador.
@@ -74,6 +74,7 @@ def solicitar_pagina(frame, tabla, actual, paginas, total):
     if respuesta.status != 200:
         raise RuntimeError("Respuesta de paginación no válida.")
     cuerpo = respuesta.text()
+    updates_xml(cuerpo)  # No aceptar redirects, errores ni XML inválido como una página.
     try:
         filas = filas_xml(cuerpo, tabla)
     except ValueError:
@@ -91,7 +92,8 @@ JS_ESTADO = r"""tabla => {
     if (!body) return null;
     const rows = [...body.rows].filter(r => r.getClientRects().length &&
         !r.classList.contains('ui-datatable-empty-message'));
-    return {paginador:pag.innerText, filas:rows.length};
+    const primera = rows.length ? [...rows[0].cells].map((c,i) => tabla === 'formAltaSocio:tablaSocios' && (i === 6 || i === 9) ? '' : c.innerText.trim()) : [];
+    return {paginador:pag.innerText, filas:rows.length, primera};
 }"""
 
 
