@@ -502,7 +502,10 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
             resultado["socios_estado"] = "INCOMPLETA"
             resultado["mensaje"] = str(exc) if isinstance(exc, RpcError) else "No se completó la lectura de la tabla de socios."
         finally:
-            page.remove_listener("requestfinished", observar)
+            try:
+                page.remove_listener("requestfinished", observar)
+            except Exception:
+                pass
         return resultado
     finally:
         # Nunca aceptar, continuar ni interactuar con un procedimiento de pago.
