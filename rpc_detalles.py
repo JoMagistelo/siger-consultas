@@ -196,23 +196,27 @@ def siguiente(frame, tabla, actual, paginas, total, cancelar, *, header=None):
             estado = estado_pagina(frame, tabla)
             if estado is not None and leer_paginador(estado["paginador"]) == (actual+1, paginas, total):
                 if estado["filas"] == directo["cantidad_esperada"]:
-                    return True
+                    return estado
             return None
-        esperar(frame.page, confirmada, cancelar, "No se confirmó la página AJAX solicitada.", 15000)
+        confirmado = esperar(frame.page, confirmada, cancelar, "No se confirmó la página AJAX solicitada.", 15000)
         filas = directo["filas"]
         # Socios: analizar XML sin leer cada celda de la interfaz.
         # Empresas: conservar lectura DOM para vincular la evidencia original.
         if tabla == SOCIOS and header is not None and filas is not None and len(filas) == directo["cantidad_esperada"]:
             contenido = {"header": header, "rows": filas}
             try:
-                convertir_filas(contenido, tabla, total)
-                return (actual+1, paginas, total), contenido
+                convertidas = convertir_filas(contenido, tabla, total)
+                primera = convertir_filas({"header": header, "rows": [confirmado["primera"]]}, tabla, total)
+                if convertidas[:1] == primera:
+                    contenido["transporte"] = "AJAX_XML"
+                    return (actual+1, paginas, total), contenido
             except RpcError:
                 pass
         # La página ya se solicitó: fallback de lectura, no nueva petición.
         estado, contenido = leer_tabla(frame, tabla)
         if estado != (actual+1, paginas, total) or len(contenido["rows"]) != directo["cantidad_esperada"]:
             raise RpcError("La página AJAX no coincide con los registros anunciados.")
+        contenido["transporte"] = "AJAX_DOM"
         return estado, contenido
     paginador = por_id(frame, tabla + "_paginator_bottom")
     boton = paginador.locator(".ui-paginator-next:visible")
@@ -250,7 +254,7 @@ def capturar_evidencia(frame, tabla, archivo):
                         scale="css")
 
 
-def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None):
+def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None, metricas=None):
     (actual, paginas, total), data = inicial if inicial is not None else leer_tabla(frame, tabla)
     if actual != 1:
         raise RpcError("La extracción debe comenzar en la primera página.")
@@ -258,7 +262,11 @@ def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial
     paginas_vistas = set()
     for numero in range(1, paginas+1):
         comprobar(cancelar)
-        fase(f"Recuperando {'empresas' if tabla == TABLA else 'socios'}: página {numero}/{paginas}")
+        if tabla == TABLA or numero == 1 or numero == paginas or numero % 5 == 0:
+            fase(f"Recuperando {'empresas' if tabla == TABLA else 'socios'}: página {numero}/{paginas}")
+        if metricas is not None:
+            modo = data.get("transporte", "DOM")
+            metricas[modo] = metricas.get(modo, 0) + 1
         actuales = convertir_filas(data, tabla, total)
         firma = tuple(tuple(r.values()) for r in actuales)
         if firma and firma in paginas_vistas:
@@ -511,11 +519,16 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                 resultado["mensaje"] = "La consulta de socios requiere pago."
                 resultado["socios_estado"] = "RESTRINGIDA"
                 return resultado
+            ultimo_avance = 0.0
+            inicio_socios = time.monotonic()
             def socios_parciales(filas, total):
+                nonlocal ultimo_avance
                 resultado["socios"] = filas
                 resultado["socios_total"] = total
-                if avance is not None:
+                ahora = time.monotonic()
+                if avance is not None and (ultimo_avance == 0 or ahora - ultimo_avance >= 0.5 or len(filas) == total):
                     avance(dict(resultado))
+                    ultimo_avance = ahora
             inicial = leer_tabla(modal, SOCIOS)
             estado, data = inicial
             primeras = convertir_filas(data, SOCIOS, estado[2])
@@ -530,8 +543,13 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                 socios_parciales(socios, estado[2])
             else:
                 resultado["origen_socios"] = "PAGINACION_AJAX_O_PORTAL"
+                metricas = {}
                 socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales,
-                                      inicial=inicial)
+                                      inicial=inicial, metricas=metricas)
+                resultado["metricas_socios"] = dict(metricas, segundos=round(time.monotonic()-inicio_socios, 2))
+                fase(f"Socios: {len(socios)} · XML: {metricas.get('AJAX_XML', 0)} páginas · "
+                     f"AJAX/DOM: {metricas.get('AJAX_DOM', 0)} · DOM: {metricas.get('DOM', 0)} · "
+                     f"{resultado['metricas_socios']['segundos']} s")
             resultado["socios"] = socios
             resultado["socios_estado"] = "COMPLETA"
         except Exception as exc:
