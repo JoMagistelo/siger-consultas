@@ -1,14 +1,16 @@
 """Diagnóstico local de transporte RPC; observar el tráfico normal, sin reproducirlo."""
 from __future__ import annotations
 
+import argparse
 import json
+import time
 import os
 import tempfile
 from pathlib import Path
 
-from core import SIGER_URL
+from core import SIGER_URL, analizar_xml, preparar
 from diagnosticar_rpc import capturar
-from rpc_transporte import EMPRESAS, SOCIOS, origen_rpc, resumen_peticion
+from rpc_transporte import EMPRESAS, SOCIOS, origen_rpc, resumen_peticion, resumen_xml
 
 PASOS = (
     ("buscar", "Realiza una búsqueda autorizada con varias coincidencias. Espera la tabla."),
@@ -42,7 +44,43 @@ def guardar(destino, muestras):
                                   ensure_ascii=False), encoding="utf-8")
 
 
+def prueba_directa(contexto):
+    """Probar el transporte original en una sesión aislada, al final del diagnóstico."""
+    from app import JS_CONSULTA
+    for pagina in contexto.pages:
+        if pagina.is_closed():
+            continue
+        for frame in pagina.frames:
+            if not origen_rpc(frame.url):
+                continue
+            if (frame.locator('input[type=password]:visible').count() or
+                    not frame.locator('[id="formValores:consultaa"]').is_visible()):
+                continue
+            texto = input("Criterio autorizado para prueba directa (Enter = omitir): ").strip()
+            if not texto:
+                return {"paso": "directo", "omitido": True}
+            try:
+                criterio = preparar(texto, "PERSONA").criterios()
+                inicio = time.monotonic()
+                respuesta = frame.evaluate(JS_CONSULTA, criterio)
+                info = {"paso": "directo", "http": respuesta["codigo"],
+                        "ms": round((time.monotonic() - inicio) * 1000)}
+                if respuesta["codigo"] == 200:
+                    total, _ = analizar_xml(respuesta["cuerpo"])
+                    info["total_busqueda"] = total
+                    info.update(resumen_xml(respuesta["cuerpo"]))
+                return info
+            except Exception:
+                # Nunca imprimir texto de excepciones, nombres, XML o ViewState.
+                return {"paso": "directo", "error": "No se confirmó una respuesta válida."}
+    return {"paso": "directo", "error": "No se encontró el formulario público activo."}
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Diagnóstico local de transporte RPC")
+    parser.add_argument("--directo", action="store_true",
+                        help="Probar exclusivamente la petición AJAX original y contar sus filas")
+    args = parser.parse_args()
     from playwright.sync_api import sync_playwright
     destino = Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir())) / "SIGERConsultas" / "Diagnostico" / "rpc_transporte.json"
     print("Diagnóstico de respuestas de SIGER. No reproduce solicitudes ni modifica la página.")
@@ -68,6 +106,12 @@ def main():
             except Exception:
                 print("Abre el portal manualmente en la ventana separada.")
             if input("Cuando estés en Consulta pública, pulsa ENTER (Q = salir): ").strip().lower() == "q":
+                return 0
+            if args.directo:
+                muestra = prueba_directa(contexto)
+                guardar(destino, [muestra])
+                print(json.dumps(muestra, ensure_ascii=False))
+                print(f"Informe local: {destino}")
                 return 0
             pendientes = []
 
