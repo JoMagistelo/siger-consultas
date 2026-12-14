@@ -136,3 +136,18 @@ py -3 -m venv .venv
 ```
 
 No es necesario descargar Chromium si Chrome/Edge ya está instalado. Para probar una rama antes de fusionarla, clonar con `--branch NOMBRE_DE_RAMA`. No es necesario activar el entorno ni cambiar la política de ejecución.
+
+
+## Diagnóstico experimental del transporte RPC
+
+La búsqueda histórica ya utilizaba una petición AJAX POST del formulario público mediante `JS_CONSULTA`, pero solo aprovechaba el total anunciado por el XML. Antes de sustituir toda la navegación de fichas hay que verificar cuántas filas se transmiten realmente, si la selección de una ficha requiere estado de vista y si la paginación es del servidor.
+
+Con la aplicación cerrada, ejecutar `DIAGNOSTICAR_RPC_RED.bat`. Se abre un navegador temporal independiente. Iniciar sesión y entrar en Consulta pública manualmente. Seguir las instrucciones: búsqueda autorizada, cambio de página de empresas, selección de ficha pública, apertura de socios y cambio a la segunda página. Al completar cada acción, pulsar Enter en PowerShell. Se puede finalizar con Q después de la segunda página de socios, o completar el cierre y regreso.
+
+El informe `%LOCALAPPDATA%\SIGERConsultas\Diagnostico\rpc_transporte.json` registra conteos, tiempos, operaciones conocidas y totales de tablas visibles. No guarda nombres, RFC, cuerpos XML, cookies, credenciales ni valores ViewState. No se reproduce tráfico ni se automatizan acciones durante este diagnóstico. Revisar el informe antes de compartirlo.
+
+Como prueba independiente, `DIAGNOSTICAR_RPC_RED.bat --directo` permite introducir un criterio autorizado localmente y ejecutar exclusivamente la petición AJAX original, sin rellenar ni pulsar el formulario. La salida distingue total anunciado de filas detectadas en el XML. Guarda sus métricas en `rpc_transporte_directo.json`, sin sobrescribir el primer informe. No se afirma que los datos estén completos si el XML solo contiene la primera página.
+
+El motor experimental también aprovecha directamente una respuesta ordinaria de apertura pública de socios cuando contiene todas las filas anunciadas y estas coinciden con la primera página visible de la misma ficha. Si no se puede comprobar la integridad, se conserva la extracción paginada existente. No cambia parámetros ocultos, no inventa endpoints ni permite acceder a fichas restringidas. No se ha verificado todavía el comportamiento real del servidor autenticado; por ello no se garantiza reducción del tiempo. Las evidencias se siguen capturando por el procedimiento anterior.
+
+`VALIDAR.bat` incluye las pruebas sintéticas de XML completo/paginado, coincidencia de vista, origen, errores de sesión y privacidad del diagnóstico.
