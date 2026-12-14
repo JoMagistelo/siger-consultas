@@ -99,3 +99,42 @@ def estado_pagina(frame, tabla):
     if not origen_rpc(frame.url):
         return None
     return frame.evaluate(JS_ESTADO, tabla)
+
+
+# Solo se usa la variante AJAX cuando el botón declara una llamada simple y
+# compatible con el contrato original. Cualquier callback/configuración nueva
+# conserva el flujo nativo del botón, sin inventar parámetros.
+JS_BUSQUEDA = r"""ejecutar => {
+    const id = 'formValores:consultaa';
+    const el = document.getElementById(id);
+    const form = document.getElementById('formValores');
+    const pf = window.PrimeFaces;
+    const vis = x => !!(x && x.getClientRects().length &&
+        getComputedStyle(x).visibility !== 'hidden');
+    if (!vis(el) || !form || el.disabled || el.classList.contains('ui-state-disabled') ||
+        vis(document.getElementById('formTipoPago:dialogPagoDerecho')) ||
+        !pf?.ab || !pf.ajax?.Queue?.isEmpty || !pf.ajax.Queue.isEmpty()) return false;
+    const estado = form.querySelector('input[name="javax.faces.ViewState"]');
+    if (!estado?.value) return false;
+    const raw = el.getAttribute('onclick') || '';
+    const match = raw.match(/^\s*(?:return\s+)?PrimeFaces\.ab\(\s*\{([^{}]*)\}\s*\)\s*;?\s*(?:return\s+false\s*;?)?\s*$/);
+    if (!match) return false;
+    const cfg = {};
+    for (const parte of match[1].split(',')) {
+        const m = parte.match(/^\s*([sfpu])\s*:\s*(['"])([^'"]*)\2\s*$/);
+        if (!m || Object.hasOwn(cfg, m[1])) return false;
+        cfg[m[1]] = m[3];
+    }
+    if (cfg.s !== id || (cfg.f && cfg.f !== 'formValores')) return false;
+    const updates = (cfg.u || '').trim().split(/\s+/);
+    if (!updates.includes('formValores:dataTableCaratula') ||
+        !updates.includes('formValores:panelBotones')) return false;
+    if (ejecutar) pf.ab(cfg);
+    return true;
+}"""
+
+
+def busqueda_nativa(frame, *, ejecutar=False):
+    if not origen_rpc(frame.url):
+        return False
+    return frame.evaluate(JS_BUSQUEDA, ejecutar) is True
