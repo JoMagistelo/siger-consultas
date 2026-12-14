@@ -146,7 +146,11 @@ def filas_xml(cuerpo, tabla, *, contar=False):
         if id_ not in (tabla, tabla + "_data", "formAltaSocio", "dialogAltaSocio",
                        "revisarFmeForm", "formValores"):
             continue
-        parser = Filas(tabla, fragmento=id_ == tabla + "_data", contar=contar)
+        # PrimeFaces puede actualizar el ID de la tabla con solo sus <tr>.
+        # El diagnóstico real mostró ese ID sin un tbody reconocible.
+        fragmento = id_ == tabla + "_data" or (
+            id_ == tabla and re.match(r"^\s*<tr(?:\s|>)", html, re.I) is not None)
+        parser = Filas(tabla, fragmento=fragmento, contar=contar)
         parser.feed(html)
         parser.close()
         if parser.encontrado:
