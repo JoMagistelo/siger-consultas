@@ -27,3 +27,4 @@ Diagnostico/
 # Evidencias registrales locales, no versionar.
 EvidenciasRPC/
 rpc_estructura*.json
+rpc_transporte*.json
