@@ -45,7 +45,7 @@ def guardar(destino, muestras):
 
 
 def prueba_directa(contexto):
-    """Probar el transporte original en una sesión aislada, al final del diagnóstico."""
+    """Probar el transporte original en una sesión aislada e independiente."""
     from app import JS_CONSULTA
     for pagina in contexto.pages:
         if pagina.is_closed():
@@ -84,7 +84,8 @@ def main():
     from playwright.sync_api import sync_playwright
     nombre = "rpc_transporte_directo.json" if args.directo else "rpc_transporte.json"
     destino = Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir())) / "SIGERConsultas" / "Diagnostico" / nombre
-    print("Diagnóstico de respuestas de SIGER. No reproduce solicitudes ni modifica la página.")
+    print("Prueba AJAX directa del motor original." if args.directo else
+          "Diagnóstico pasivo de respuestas de SIGER. No reproduce solicitudes.")
     print("Inicia sesión manualmente y entra a Consulta pública, sin buscar todavía.")
     print("El informe contiene conteos y tiempos; no guarda datos de filas, nombres, tokens ni tráfico bruto.")
     muestras = []
