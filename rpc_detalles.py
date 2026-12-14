@@ -202,7 +202,8 @@ def siguiente(frame, tabla, actual, paginas, total, cancelar, *, header=None):
         filas = directo["filas"]
         # Socios: analizar XML sin leer cada celda de la interfaz.
         # Empresas: conservar lectura DOM para vincular la evidencia original.
-        if tabla == SOCIOS and header is not None and filas is not None and len(filas) == directo["cantidad_esperada"]:
+        if (tabla == SOCIOS and header is not None and filas is not None
+                and len(filas) == directo["cantidad_esperada"] and all(len(f) == 13 for f in filas)):
             contenido = {"header": header, "rows": filas}
             try:
                 convertidas = convertir_filas(contenido, tabla, total)
