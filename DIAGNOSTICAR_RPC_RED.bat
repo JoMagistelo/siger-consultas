@@ -6,5 +6,5 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 set "PYTHONUTF8=1"
-".venv\Scripts\python.exe" diagnosticar_rpc_red.py
+".venv\Scripts\python.exe" diagnosticar_rpc_red.py %*
 exit /b %errorlevel%
