@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import time
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlsplit
@@ -162,7 +161,8 @@ def filas_xml(cuerpo, tabla, *, contar=False):
 def resumen_xml(cuerpo):
     """Solo conteos, tamaños y componentes conocidos, sin texto de las filas."""
     updates = updates_xml(cuerpo)
-    info = {"xml_valido": True, "componentes": [UPDATES[i] for i, _ in updates if i in UPDATES]}
+    info = {"xml_valido": True, "actualizaciones_totales": len(updates),
+            "componentes": [UPDATES[i] for i, _ in updates if i in UPDATES]}
     for tabla, nombre in ((EMPRESAS, "empresas"), (SOCIOS, "socios")):
         try:
             filas = filas_xml(cuerpo, tabla, contar=True)
