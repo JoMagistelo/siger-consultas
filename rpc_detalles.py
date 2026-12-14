@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from core import analizar_xml
 from rpc_transporte import solicitud, socios_completos_respuesta
+from rpc_ajax import solicitar_pagina, estado_pagina
 
 TABLA = "formValores:dataTableCaratula"
 SOCIOS = "formAltaSocio:tablaSocios"
@@ -184,9 +185,35 @@ def convertir_filas(data, tabla, total):
     return filas
 
 
-def siguiente(frame, tabla, actual, paginas, total, cancelar):
+def siguiente(frame, tabla, actual, paginas, total, cancelar, *, header=None):
     comprobar(cancelar)
     validar_origen(frame)
+    # La petición usa el propio widget del portal, con su ViewState y tamaño
+    # de página vigentes. Nunca se repite después de un despacho incierto.
+    directo = solicitar_pagina(frame, tabla, actual, paginas, total)
+    if directo is not None:
+        def confirmada():
+            estado = estado_pagina(frame, tabla)
+            if estado is not None and leer_paginador(estado["paginador"]) == (actual+1, paginas, total):
+                if estado["filas"] == directo["cantidad_esperada"]:
+                    return True
+            return None
+        esperar(frame.page, confirmada, cancelar, "No se confirmó la página AJAX solicitada.", 15000)
+        filas = directo["filas"]
+        # Socios: analizar XML sin leer cada celda de la interfaz.
+        # Empresas: conservar lectura DOM para vincular la evidencia original.
+        if tabla == SOCIOS and header is not None and filas is not None and len(filas) == directo["cantidad_esperada"]:
+            contenido = {"header": header, "rows": filas}
+            try:
+                convertir_filas(contenido, tabla, total)
+                return (actual+1, paginas, total), contenido
+            except RpcError:
+                pass
+        # La página ya se solicitó: fallback de lectura, no nueva petición.
+        estado, contenido = leer_tabla(frame, tabla)
+        if estado != (actual+1, paginas, total) or len(contenido["rows"]) != directo["cantidad_esperada"]:
+            raise RpcError("La página AJAX no coincide con los registros anunciados.")
+        return estado, contenido
     paginador = por_id(frame, tabla + "_paginator_bottom")
     boton = paginador.locator(".ui-paginator-next:visible")
     if boton.count() != 1 or "ui-state-disabled" in (boton.get_attribute("class") or ""):
@@ -247,7 +274,7 @@ def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial
         if avance is not None:
             avance(list(filas), total)
         if numero < paginas:
-            _, data = siguiente(frame, tabla, numero, paginas, total, cancelar)
+            _, data = siguiente(frame, tabla, numero, paginas, total, cancelar, header=data["header"])
     if len(filas) != total:
         raise RpcError(f"Extracción incompleta: {len(filas)} de {total} filas.")
     return filas, evidencias
@@ -347,11 +374,15 @@ def listar(frame, criterios, cancelar, fase, *, cantidad=None):
 
 def leer_ficha(frame):
     validar_origen(frame)
-    datos = {}
-    for label, identificador in CAMPOS.items():
-        campo = por_id(frame, identificador)
-        if campo.is_visible():
-            datos[label] = campo.input_value(timeout=5000).strip()
+    datos = frame.evaluate(r"""campos => {
+      const datos = {};
+      for (const [nombre, id] of Object.entries(campos)) {
+        const el = document.getElementById(id);
+        if (el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' &&
+            /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) datos[nombre] = String(el.value || '').trim();
+      }
+      return datos;
+    }""", CAMPOS)
     # La fecha puede ser un texto y no un input: leer únicamente la celda contigua.
     fecha = frame.evaluate(r"""() => {
       const form = document.getElementById('revisarFmeForm');
@@ -449,8 +480,8 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                          "mensaje": "El portal requiere pago para revisar la ficha."}
             return resultado
         datos = leer_ficha(ficha)
-        if normal(datos["FME"]) != normal(empresa["fme"]):
-            raise RpcError("El FME de la ficha no corresponde a la empresa seleccionada.")
+        if normal(datos["FME"]) != normal(empresa["fme"]) or normal(datos["Razón social"]) != normal(empresa["razon"]):
+            raise RpcError("La ficha no corresponde a la empresa seleccionada.")
         if datos.get("Oficina registral") and normal(datos["Oficina registral"]) != normal(empresa["oficina"]):
             raise RpcError("La oficina registral de la ficha no coincide.")
         resultado = {"estado": "PUBLICA", "datos": datos, "socios": [],
@@ -493,7 +524,7 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                 resultado["origen_socios"] = "RESPUESTA_XML"
                 socios_parciales(socios, estado[2])
             else:
-                resultado["origen_socios"] = "PAGINACION_PORTAL"
+                resultado["origen_socios"] = "PAGINACION_AJAX_O_PORTAL"
                 socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales,
                                       inicial=inicial)
             resultado["socios"] = socios
