@@ -246,13 +246,15 @@ def carpeta_evidencias():
 
 
 def capturar_evidencia(frame, tabla, archivo):
-    """PNG original del elemento completo; no reescalar ni alterar el contenido."""
+    """PNG de toda la página del portal, no sólo de la tabla de resultados."""
     validar_origen(frame)
+    validar_origen(frame.page)
     elemento = por_id(frame, tabla)
     elemento.scroll_into_view_if_needed(timeout=10000)
-    # La captura de Playwright comprueba estabilidad y conserva el tamaño nativo.
-    elemento.screenshot(path=str(archivo), timeout=15000, animations="disabled",
-                        scale="css")
+    # Capturar también encabezado, criterios, paginación y el contenido fuera del
+    # viewport. No capturar el escritorio (puede contener información ajena).
+    frame.page.screenshot(path=str(archivo), full_page=True, timeout=15000,
+                          animations="disabled", scale="device")
 
 
 def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None, metricas=None):

@@ -14,7 +14,8 @@ from openpyxl.drawing.image import Image as ExcelImage
 from openpyxl.utils.units import pixels_to_EMU
 from cedula import (extraer, mapear, exportar, validar_plantilla, buscar_foto, url_foto,
                     normalizar, TABLAS, PERSONALES, Evaluacion, CargoVinculo,
-                    plan_vinculos, revisar_resultado_vinculo, FORMATO_CONTABLE, texto_campo)
+                    plan_vinculos, revisar_resultado_vinculo, FORMATO_CONTABLE, texto_campo,
+                    metadatos_homologados)
 from nomina import Resultado
 
 
@@ -195,6 +196,33 @@ class TestCedula(unittest.TestCase):
         self.assertEqual(texto_campo("Ultimos 4 digitos", "0012"), "0012")
         self.assertEqual(texto_campo("Año", 2022), "2022")
         self.assertEqual(texto_campo("%", .5), "50.0%")
+
+    def test_metadatos_agrupados_conservan_origen_y_dependencia_trivalente(self):
+        ev = extraer(self.source)
+        ev.secciones["Hermanos"].append({"Nombre": "HERMANO SIN RESPUESTA", "Dependiente": None})
+        raw = mapear(ev)
+        m = metadatos_homologados(ev)
+        for title in ("Hijos", "Padres", "Hermanos", "Dependientes económicos",
+                      "Activos financieros", "Pasivos financieros"):
+            self.assertNotIn(title, m)
+        familia = m["Estructura familiar"]
+        self.assertEqual(len(familia), 6)
+        self.assertEqual(familia[0]["Relación"], "Hijo(a)")
+        self.assertIs(familia[0]["Dependiente económico"], True)
+        self.assertEqual(familia[0]["Edad"], 5)
+        self.assertIs(familia[1]["Dependiente económico"], False)
+        self.assertEqual(familia[1]["Relación"], "Padre")
+        self.assertIsNone(familia[4]["Dependiente económico"])
+        self.assertIs(familia[-1]["Dependiente económico"], True)
+        self.assertEqual(familia[-1]["Habita en domicilio"], "Sí")
+        self.assertEqual(texto_campo("Dependiente económico", True), "☑ Sí")
+        self.assertEqual(texto_campo("Dependiente económico", False), "☐ No")
+        self.assertIn("No declarado", texto_campo("Dependiente económico", None))
+        cuentas = m["Activos y pasivos financieros"]
+        self.assertEqual([r["Naturaleza"] for r in cuentas], ["Activo", "Pasivo"])
+        self.assertEqual(cuentas[0]["Saldo final"], 0)
+        self.assertEqual(cuentas[1]["Últimos 4 dígitos"], "0042")
+        self.assertEqual(mapear(ev), raw)  # sólo se agrupó la presentación
 
     def test_nombre_normalizado_and_photo(self):
         self.assertEqual(normalizar("  PEÑA  ÁGUILA "),"peña aguila")

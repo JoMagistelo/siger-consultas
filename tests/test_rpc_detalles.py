@@ -81,7 +81,8 @@ class RpcTests(unittest.TestCase):
             filas, evidencias = recorrer(frame, TABLA, threading.Event(), lambda _: None, Path(tmp))
         self.assertEqual([r["pagina"] for r in filas], [1, 2])
         self.assertEqual(len(evidencias), 2)
-        self.assertEqual(frame.locator.return_value.screenshot.call_count, 2)
+        self.assertEqual(frame.page.screenshot.call_count, 2)
+        frame.locator.return_value.screenshot.assert_not_called()
 
     def test_pagina_repetida_no_se_reporta_completa(self):
         frame = MagicMock()
@@ -200,21 +201,31 @@ class RpcTests(unittest.TestCase):
         self.assertEqual(publicados[-1][1]["socios_estado"], "INCOMPLETA")
         self.assertEqual(len(publicados[-1][1]["socios"]), 1)
 
-    def test_evidencia_del_elemento_sin_redimensionar_archivo(self):
+    def test_evidencia_de_pagina_completa_sin_recortar_elemento(self):
         frame = MagicMock()
         with patch("rpc_detalles.validar_origen"):
             capturar_evidencia(frame, TABLA, Path("prueba.png"))
         elemento = frame.locator.return_value
         elemento.scroll_into_view_if_needed.assert_called_once()
-        elemento.screenshot.assert_called_once_with(path="prueba.png", timeout=15000,
-                                                    animations="disabled", scale="css")
+        elemento.screenshot.assert_not_called()
+        frame.page.screenshot.assert_called_once_with(path="prueba.png", full_page=True,
+            timeout=15000, animations="disabled", scale="device")
+
+    def test_evidencia_no_captura_pagina_principal_ajena(self):
+        frame = MagicMock()
+        frame.url = "https://rpc.economia.gob.mx/siger2/xhtml/index.xhtml"
+        frame.page.url = "https://example.org/"
+        with self.assertRaises(RpcError):
+            capturar_evidencia(frame, TABLA, Path("prueba.png"))
+        frame.page.screenshot.assert_not_called()
 
 
 @unittest.skipUnless(os.getenv("RPC_BROWSER_TEST") == "1", "Integración Chromium opcional")
 class RpcBrowserTests(unittest.TestCase):
     def test_tabla_visible_dos_paginas_y_capturas_originales(self):
         from playwright.sync_api import sync_playwright
-        html = """<!doctype html><html><body>
+        html = """<!doctype html><html><body style="min-height: 1200px">
+        <h1>Encabezado de prueba</h1>
         <div class="ui-datatable" id="formValores:dataTableCaratula">
           <table><thead><tr><th></th><th>FME</th><th>Nombre/Razón Social</th><th>Oficina Registral</th></tr></thead>
             <tbody class="ui-datatable-data"><tr><td><input type="radio"></td><td>1</td><td>EMPRESA A</td><td>OFICINA</td></tr></tbody>
@@ -234,7 +245,7 @@ class RpcBrowserTests(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             try:
-                page = browser.new_page()
+                page = browser.new_page(viewport={"width": 640, "height": 480})
                 page.set_content(html)
                 with tempfile.TemporaryDirectory() as tmp, patch("rpc_detalles.validar_origen"):
                     filas, evidencias = recorrer(page.main_frame, TABLA, threading.Event(),
@@ -242,6 +253,10 @@ class RpcBrowserTests(unittest.TestCase):
                     self.assertEqual([r["fme"] for r in filas], ["1", "2"])
                     for path in evidencias:
                         self.assertTrue(Path(path).read_bytes().startswith(b"\x89PNG"))
+                        from PIL import Image
+                        with Image.open(path) as img:
+                            self.assertGreaterEqual(img.width, 640)
+                            self.assertGreaterEqual(img.height, 1200)
             finally:
                 browser.close()
 

@@ -99,6 +99,8 @@ class TestMigration(unittest.TestCase):
                        "cvepres": "NIVEL", "despuesto": "CARGO FICTICIO"}
         panel.render()
         self.assertEqual(panel.form_section.value, "Vínculos")
+        self.assertEqual([o.key for o in panel.meta_section.options],
+                         ["Identificación", "Referencias", "Activos y pasivos financieros", "Vehículos"])
         self.assertTrue(panel.cargos_panel.visible)
         self.assertIn("Vínculos", panel.form_table.content.controls[0].value)
         self.assertEqual(len(panel.form_section.options), 4)
@@ -121,6 +123,48 @@ class TestMigration(unittest.TestCase):
         panel.photo_confirm.value = False
         panel._controls()
         self.assertFalse(panel.download.disabled)  # exportar sin foto no confirmada
+
+    def test_cedula_foto_encontrada_se_incluye_sin_activar_casilla_manualmente(self):
+        from io import BytesIO
+        from PIL import Image
+        from openpyxl import load_workbook
+        from test_cedula import plantilla_sintetica
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel = siger.cedula
+        panel.evaluation = Evaluacion(personales={"Nombre(s)": "PERSONA FICTICIA"})
+        picture = BytesIO()
+        Image.new("RGB", (200, 300), "red").save(picture, "PNG")
+        match = {"nombre": "PERSONA", "paterno": "FICTICIA", "materno": "PRUEBA",
+                 "nopersonal": "00000001", "despuesto": "CARGO FICTICIO"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            panel.evaluation_path = root / "source.xlsx"
+            panel.template = root / "plantilla.xlsx"
+            plantilla_sintetica(panel.template)
+            with patch("cedula_ui.buscar_foto", return_value=(picture.getvalue(), match, "Encontrada")):
+                asyncio.run(panel._fetch())
+            self.assertTrue(panel.photo_confirm.value)
+            self.assertTrue(panel.photo_confirm.visible)
+            out = root / "con_foto.xlsx"
+            with patch("cedula_ui.ft.FilePicker") as picker, patch("cedula_ui.ui.notice"):
+                picker.return_value.save_file = AsyncMock(return_value=str(out))
+                asyncio.run(panel.save(None))
+            wb = load_workbook(out)
+            try:
+                self.assertEqual(len(wb["Datos Identificados"]._images), 1)
+            finally:
+                wb.close()
+            panel.photo_confirm.value = False
+            asyncio.run(panel.confirm_photo(None))
+            out = root / "sin_foto.xlsx"
+            with patch("cedula_ui.ft.FilePicker") as picker, patch("cedula_ui.ui.notice"):
+                picker.return_value.save_file = AsyncMock(return_value=str(out))
+                asyncio.run(panel.save(None))
+            wb = load_workbook(out)
+            try:
+                self.assertEqual(len(wb["Datos Identificados"]._images), 0)
+            finally:
+                wb.close()
 
     def test_criteria_preserved(self):
         records = prepare_siger("NOMBRE FICTICIO PRUEBA\n | PRUEBA | ", "PERSONA", [])

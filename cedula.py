@@ -99,11 +99,61 @@ def es_monetario(campo):
 
 def texto_campo(campo, valor):
     """Mismo formato de presentación para las tablas y las observaciones."""
+    if campo == "Dependiente económico":
+        if valor is True:
+            return "☑ Sí"
+        if valor is False:
+            return "☐ No"
+        if not presente(valor):
+            return "— No declarado"
     if es_monetario(campo) and type(valor) in (int, float):
         return f"${valor:,.2f}" if valor >= 0 else f"(${abs(valor):,.2f})"
     if campo == "%" and type(valor) in (int, float):
         return f"{valor:.1%}"
     return texto(valor)
+
+
+def metadatos_homologados(evaluacion):
+    """Agrupa únicamente la presentación; mantiene intacta la extracción original."""
+    secciones = evaluacion.secciones
+    familiares = ("Hijos", "Padres", "Hermanos", "Dependientes económicos")
+    financieros = ("Activos financieros", "Pasivos financieros")
+    familia = []
+    for grupo, relacion in (("Hijos", "Hijo(a)"), ("Padres", "Padre/madre"),
+                            ("Hermanos", "Hermano(a)"), ("Dependientes económicos", "Dependiente económico")):
+        for r in secciones.get(grupo, []):
+            declarado = r.get("Dependiente")
+            if grupo == "Dependientes económicos":
+                dependencia = True
+            elif declarado is True or normalizar(declarado) == "si":
+                dependencia = True
+            elif declarado is False or normalizar(declarado) == "no":
+                dependencia = False
+            else:
+                dependencia = declarado  # No convertir un dato desconocido en "No".
+            familia.append({"Nombre": r.get("Nombre"), "Relación": r.get("Relación") or relacion,
+                "Edad": r.get("Edad"), "Dependiente económico": dependencia,
+                "Ingresos propios": r.get("Ingresos propios"), "Ocupación": r.get("Ocupación"),
+                "Habita en domicilio": r.get("Habita en domicilio"), "Origen": grupo,
+                **{k: v for k, v in r.items() if k not in ("Nombre", "Relación", "Edad", "Dependiente",
+                    "Dependiente económico", "Ingresos propios", "Ocupación", "Habita en domicilio", "Origen")}})
+    cuentas = []
+    for grupo, naturaleza in (("Activos financieros", "Activo"), ("Pasivos financieros", "Pasivo")):
+        for r in secciones.get(grupo, []):
+            cuentas.append({"Naturaleza": naturaleza, "Tipo": r.get("Tipo"),
+                "Institución": r.get("Institución"), "Últimos 4 dígitos": r.get("Últimos 4 dígitos"),
+                "Saldo final": r.get("Saldo final"),
+                **{k: v for k, v in r.items() if k not in ("Naturaleza", "Tipo", "Institución",
+                                                          "Últimos 4 dígitos", "Saldo final")}})
+    resultado = {}
+    for titulo, rows in secciones.items():
+        if titulo in familiares:
+            resultado.setdefault("Estructura familiar", familia)
+        elif titulo in financieros:
+            resultado.setdefault("Activos y pasivos financieros", cuentas)
+        else:
+            resultado[titulo] = rows
+    return resultado
 
 
 def observaciones(datos, excluir=()):
@@ -591,8 +641,8 @@ def url_foto(nopersonal):
 def buscar_foto(personales, get=_get):
     """Solo buscar el nombre de la persona evaluada, nunca contactos o familiares.
 
-    Una coincidencia nominal no prueba identidad: la imagen es propuesta para
-    revisión y no se exporta hasta que el operador la confirma.
+    Una coincidencia nominal no prueba identidad: se propone una imagen sólo
+    ante una coincidencia exacta única. El operador puede excluirla antes de exportar.
     """
     keys = ("Nombre(s)", "Apellido Paterno", "Apellido Materno")
     criterios = [normalizar(personales.get(k)) for k in keys]
@@ -625,4 +675,4 @@ def buscar_foto(personales, get=_get):
         image.thumbnail((450, 560))
         result = BytesIO()
         image.save(result, format="PNG")
-    return result.getvalue(), match, "Fotografía propuesta. Confirma visualmente antes de exportar."
+    return result.getvalue(), match, "Fotografía propuesta por coincidencia nominal única. Verifica identidad."

@@ -9,7 +9,7 @@ import flet as ft
 import dgec_ui as ui
 from cedula import (extraer, mapear, validar_plantilla, exportar, buscar_foto,
                     texto, texto_campo, es_monetario, presente, PERSONALES, TABLAS, vinculos_origen,
-                    candidato_vinculo, plan_vinculos, revisar_resultado_vinculo)
+                    candidato_vinculo, plan_vinculos, revisar_resultado_vinculo, metadatos_homologados)
 from nomina import ejecutar_lote
 
 
@@ -51,7 +51,7 @@ class CedulaPanel:
         self.status = ft.Text("Carga una evaluación y una plantilla de cédula.", size=11)
         self.photo_status = ft.Text("Sin fotografía", size=11)
         self.template_note = ft.Text("", size=11, color=ui.DANGER)
-        self.photo_confirm = ft.Checkbox(label="Confirmar identidad para incluir fotografía y puesto publicado",
+        self.photo_confirm = ft.Checkbox(label="Incluir fotografía y puesto propuestos por el directorio",
                                          value=False, visible=False, on_change=self.confirm_photo)
         self.template_confirm = ft.Checkbox(label="Confirmo que las secciones existentes de la plantilla son correctas",
                                             value=False, visible=False, on_change=self.confirm_template)
@@ -113,7 +113,8 @@ class CedulaPanel:
 
     def _personales(self):
         data = dict(self.evaluation.personales)
-        # No reemplazar el puesto declarado; solo completar si el usuario revisó el registro.
+        # No reemplazar el puesto declarado. El directorio es una coincidencia
+        # nominal propuesta, no una acreditación de identidad.
         if self.photo_confirm.value and self.match and not presente(data.get("Puesto")):
             data["Puesto"] = self.match.get("despuesto")
         return data
@@ -124,8 +125,9 @@ class CedulaPanel:
                 bgcolor=ui.CREAM, alignment=ft.Alignment.CENTER))
         info = [_tabla("Datos personales", [data], PERSONALES)]
         if self.match:
-            info.append(ft.Text("Registro público confirmado" if self.photo_confirm.value
-                else "Coincidencia nominal pendiente de confirmar", size=11, color=ui.GREEN_DARK))
+            info.append(ft.Text("Coincidencia nominal única del directorio; verifica identidad"
+                if self.photo_confirm.value else "Registro del directorio no seleccionado para exportar",
+                size=11, color=ui.GREEN_DARK))
             directorio = {
                 "Nombre publicado": " ".join(texto(self.match.get(k)) for k in ("nombre", "paterno", "materno")).strip(),
                 "No. personal": self.match.get("nopersonal"),
@@ -158,7 +160,7 @@ class CedulaPanel:
             self.cargos_panel.visible = section == "Vínculos"
             self.form_table.content = _tabla(section, tables[section], TABLAS[section][1]) if section else None
             self.meta_profile.content = self._profile(personales)
-            sections = self.evaluation.secciones
+            sections = metadatos_homologados(self.evaluation)
             section = self._selector(self.meta_section, sections, "Identificación")
             self.meta_picker.visible = self.meta_table.visible = bool(section)
             self.meta_table.content = _tabla(section, sections[section]) if section else None
@@ -255,17 +257,20 @@ class CedulaPanel:
         try:
             self.photo, self.match, self.photo_status.value = await asyncio.to_thread(buscar_foto, self.evaluation.personales)
             self.photo_confirm.visible = self.match is not None
-            if self.photo is not None:
-                self.photo_status.value = "Fotografía disponible. Confirma la identidad para incluirla en la cédula."
+            # Una foto propuesta procede de una única coincidencia exacta.
+            # Preseleccionar su inclusión evita exportar accidentalmente sin imagen.
+            self.photo_confirm.value = self.photo is not None and self.match is not None
+            if self.photo_confirm.value:
+                self.photo_status.value = "Fotografía disponible; se incluirá en el Excel. Verifica que corresponde a la persona."
         except Exception:
             self.photo_status.value = "Directorio o fotografía no disponibles. Puedes exportar sin imagen."
         self.render()
 
     async def confirm_photo(self, e):
         if self.match:
-            self.photo_status.value = ("Registro confirmado. Se incluirán los datos y la imagen disponible."
+            self.photo_status.value = ("Se incluirá el registro propuesto y la fotografía disponible. Verifica identidad."
                 if self.photo_confirm.value else
-                "Registro pendiente de confirmar. Se exportará sin fotografía ni datos del directorio.")
+                "Inclusión desmarcada. Se exportará sin fotografía ni puesto del directorio.")
         self.render()
 
     async def confirm_template(self, e):

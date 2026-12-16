@@ -60,7 +60,7 @@ Solo se intenta registrar estructura de tablas, controles, encabezados de una li
 3. Los resultados y fichas se publican en memoria de sesión conforme llegan. El doble clic permite revisar los datos ya recuperados mientras el lote sigue ejecutándose. La columna Datos locales indica cuántas fichas se han resuelto, incluidas las restricciones explícitas y los casos sin acceso a socios. El modal indica el estado de cada empresa.
 4. **Ver socios** abre directamente los socios guardados de la empresa seleccionada, sin enviar solicitudes. **Ver detalle de la empresa** abre la ficha general; si todavía no existe en memoria, requiere sesión activa y trabajador libre. Se pueden filtrar nombres, apellidos y RFC visibles; el filtro recorre todos los socios recuperados y la vista presenta hasta 100 filas por página. Una coincidencia de nombre no acredita identidad y un RFC vacío no equivale a inexistencia. Los datos parciales se conservan con indicación de su estado. CURP y fecha de nacimiento siguen excluidos.
 5. Cerrar Chrome no elimina los datos ya recuperados: pueden consultarse hasta cerrar la aplicación. Las fichas pendientes requieren una sesión activa; no se permite iniciar una segunda navegación concurrente mientras el trabajador está consultando. No se crea ninguna base de datos ni se persisten fichas o socios en archivos.
-6. Las evidencias se conservan como PNG originales en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC. **Ver evidencia** abre la captura de la página de la empresa seleccionada (o la primera página si no hay selección). El visor mantiene la proporción de la imagen, permite copiar la imagen al portapapeles de Windows mediante PowerShell local y descargar el PNG original sin reescalarlo. También permite abrirlo en el visor local. No se envían archivos a GitHub. El tamaño y el contenido final de una captura real deben comprobarse en Windows.
+6. Las evidencias son capturas de la página completa del portal (no sólo del elemento de resultados ni del escritorio), con dimensión nativa y contenido desplazable incluido. Se conservan como PNG originales en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC. **Ver evidencia** abre la captura de la página de la empresa seleccionada (o la primera página si no hay selección). El visor mantiene la proporción de la imagen, permite copiar la imagen al portapapeles de Windows mediante PowerShell local y descargar el PNG original sin reescalarlo. También permite abrirlo en el visor local. No se envían archivos a GitHub. El tamaño y el contenido final de una captura real deben comprobarse en Windows.
 7. La extracción inicial puede tardar más cuando existen muchas fichas o páginas de socios. La velocidad depende del portal. Las fichas restringidas, los errores y los resultados incompletos se diferencian; no se reintentan indefinidamente. No se cambia Nómina APF, el formato del Excel, los permisos ni el procedimiento de autenticación.
 
 Validar con `VALIDAR.bat` y opcionalmente `VALIDAR.bat --browser` si Chromium está instalado. Probar con una consulta autorizada de pocas coincidencias, revisar los socios durante el lote y cerrar Chrome tras terminar. Probar también un resultado de 57 empresas: con la opción predeterminada intentará recuperar todas las fichas públicas; selecciona Hasta 10 empresas si prefieres revisión bajo demanda. Comprobar copia de imagen en Word y descarga PNG. La validación real del portal permanece pendiente.
@@ -177,14 +177,20 @@ módulos Registro Público de Comercio, Nómina APF y PNT.
    plantilla con datos en el repositorio.
 2. Revisa los metadatos y las cuatro tablas mapeadas; ambas vistas tienen
    datos personales horizontales, directorio público y un selector de sección
-   que muestra una tabla a la vez. No se ejecuta VBA: se leen las celdas
+   que muestra una tabla a la vez. En Metadatos, hijos, padres, hermanos y
+   dependientes se reúnen en Estructura familiar, con la dependencia declarada
+   marcada, desmarcada o no declarada. Activos y pasivos financieros se muestran
+   juntos con su naturaleza diferenciada. La extracción y el mapeo al Excel
+   conservan los registros originales. No se ejecuta VBA: se leen las celdas
    combinadas, las enlazadas a los controles de formulario y su catálogo
    Combos. Los renglones ocultos de la evaluación CSE con datos se señalan
    para revisión, no se incorporan automáticamente.
 3. Al cargar la evaluación se consulta la fotografía del directorio público
    (solo se envían los tres campos de nombre de la persona evaluada). Una
-   coincidencia nominal única permite proponer la foto; confirma la identidad
-   para incorporarla. Si no la confirmas, se puede exportar sin imagen ni
+   coincidencia nominal exacta y única con fotografía disponible preselecciona
+   su inclusión y la del puesto propuesto (sin sustituir el declarado).
+   La coincidencia no acredita identidad; verifica la foto y desmarca la
+   inclusión si no corresponde. Si se desmarca, se exporta sin imagen ni
    puesto derivado del directorio. No se consultan fotografías de familiares
    o referencias. Se elimina la imagen de ejemplo y se usa un tamaño físico
    fijo que evita deformarla.
