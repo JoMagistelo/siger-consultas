@@ -78,14 +78,44 @@ class TestMigration(unittest.TestCase):
             motor.assert_called_once()
             review.assert_awaited_once()
         self.assertFalse(cedula.busy)
-        self.assertEqual(len(cedula.cargos_revision[0][1]), 1)
         self.assertEqual(len(cedula.cargos_revision[1][1]), 1)
-        self.assertIn("Menor", cedula.cargos_revision[2][0])
+        self.assertEqual(len(cedula.cargos_revision[2][1]), 1)
+        self.assertIn("Menor", cedula.cargos_revision[0][0])
         self.assertEqual(cedula.cargos, {})
         self.assertNotIn("Puesto actual", mapear(cedula.evaluation)["Vínculos"][0])
         self.assertFalse(cedula.cargos_review.disabled)
         cedula.reset_cargos()
         self.assertEqual(cedula.cargos_revision, {})
+
+    def test_rpc_copia_vinculos_sin_consultar_ni_modificar_originales(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.cedula.evaluation = Evaluacion(secciones={
+            "Referencias": [{"Nombre": "Persona Ficticia Prueba"}],
+            "Hijos": [{"Nombre": "Menor Ficticio Prueba", "Edad": 8}]})
+        siger.input.value = "Otro Nombre Prueba"
+        asyncio.run(siger.copy_vinculos(None))
+        self.assertEqual(siger.input.value, "Otro Nombre Prueba\nPersona Ficticia Prueba")
+        self.assertEqual(len(siger.records), 2)
+        self.assertTrue(siger.comandos.empty())
+        asyncio.run(siger.copy_vinculos(None))
+        self.assertEqual(len(siger.records), 2)
+
+    def test_cedula_complementos_reiniciados_e_identidad_validada(self):
+        from cedula_pdf import HDG
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel = siger.cedula
+        panel.evaluation = Evaluacion(personales={"Nombre(s)": "Persona", "Apellido Paterno":"Ejemplo",
+            "Apellido Materno":"Prueba"})
+        panel.render()
+        self.assertFalse(panel.import_hdg.disabled)
+        with patch.object(panel, "_path", new=AsyncMock(return_value=Path("HDG.pdf"))), \
+             patch("cedula_ui.leer_hdg", return_value=HDG(datos={"Estado civil":"Soltero (a)"})):
+            asyncio.run(panel.pick_hdg(None))
+        self.assertEqual(panel._personales()["Estado civil"], "Soltero (a)")
+        asyncio.run(panel.clear_all(None))
+        self.assertIsNone(panel.hdg)
+        self.assertIsNone(panel.rce)
+        self.assertTrue(panel.import_hdg.disabled)
 
     def test_cedula_muestra_perfil_horizontal_y_una_tabla_por_selector(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)

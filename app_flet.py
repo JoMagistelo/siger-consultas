@@ -16,7 +16,7 @@ from nomina import Resultado, ejecutar_lote, exportar_nomina, normalizar, prepar
 import dgec_ui as ui
 from rpc_view import RpcView
 from cedula_ui import CedulaPanel
-from cedula import plan_vinculos
+from cedula import plan_vinculos, vinculos_origen, texto
 
 PAGE_SIZE = 80
 FILTERS = (
@@ -249,7 +249,9 @@ class SigerPanel(Panel):
         if not panel or not panel.evaluation or panel.busy:
             ui.notice(self.page, "Vínculos", "Carga primero la evaluación socioeconómica.")
             return
-        names = list(plan_vinculos(panel.evaluation))
+        plan = plan_vinculos(panel.evaluation)
+        origin = list(vinculos_origen(panel.evaluation))
+        names = [texto(origin[indices[0]][0].get("Nombre")) for indices in plan.values()]
         if not names:
             ui.notice(self.page, "Vínculos", "No hay nombres válidos para consulta.")
             return
@@ -259,7 +261,13 @@ class SigerPanel(Panel):
             ui.notice(self.page, "Vínculos", "Cambia a Persona o limpia el listado de empresas antes de importar.")
             return
         self.tipo.value = "PERSONA"
-        self.input.value = "\n".join(dict.fromkeys(normalizar(x) for x in [*existentes, *names] if x.strip()))
+        seen = {normalizar(x) for x in existentes if x.strip()}
+        for name in names:
+            key = normalizar(name)
+            if key not in seen:
+                existentes.append(name)
+                seen.add(key)
+        self.input.value = "\n".join(existentes)
         self.prepare()
         self.refresh()
 
