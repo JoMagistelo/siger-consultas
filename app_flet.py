@@ -15,6 +15,7 @@ from core import Consulta, aplicar_edicion, exportar_excel, fecha_actual, prepar
 from nomina import Resultado, ejecutar_lote, exportar_nomina, normalizar, preparar_nombres
 import dgec_ui as ui
 from rpc_view import RpcView
+from cedula_ui import CedulaPanel
 
 PAGE_SIZE = 80
 FILTERS = (
@@ -223,13 +224,13 @@ class SigerPanel(Panel):
         self.toolbar.controls.insert(0, self.tipo)
         self.toolbar.controls.append(ft.Text("Doble clic: detalles · lápiz: editar", size=9,
                                               color=ft.Colors.ON_SURFACE_VARIANT))
-        self.extraccion = ft.Dropdown(width=230, dense=True, text_size=11, value="all",
+        self.extraccion = ft.Dropdown(width=230, dense=True, text_size=11, value="9",
             content_padding=ft.Padding.symmetric(horizontal=9, vertical=3),
             border_color="#C4CFC9", border_radius=7, filled=True, fill_color=ui.WHITE,
-            options=[ft.DropdownOption(key="all", text="Todas las fichas públicas"),
-                     *[ft.DropdownOption(key=str(n), text=f"Hasta {n} empresas") for n in (1, 5, 10, 20, 30)],
-                     ft.DropdownOption(key="0", text="Solo empresas y evidencias")],
-            tooltip="Profundidad de extracción. Por encima del umbral, fichas bajo demanda.")
+            options=[ft.DropdownOption(key="9", text="Auto: menos de 10 empresas"),
+                     *[ft.DropdownOption(key=str(n), text=f"Hasta {n} fichas") for n in (1, 5)],
+                     ft.DropdownOption(key="0", text="Solo listado (menos de 10)")],
+            tooltip="Desde 10 coincidencias, solo se guarda el conteo. Recupera el listado y las fichas a petición.")
         self.actions.controls.insert(1, self.extraccion)
         self.input.on_change = self.change_input
         self.start.on_click = self.start_serial
@@ -332,8 +333,8 @@ class SigerPanel(Panel):
         self.motor.cancelar.clear()
         self.status.value = "Preparando consultas…"
         if mode == "consultar_con_detalles":
-            opcion = self.extraccion.value or "all"
-            limite = None if opcion == "all" else int(opcion)
+            opcion = self.extraccion.value or "9"
+            limite = min(9, int(opcion)) if opcion.isdigit() else 9
             self.comandos.put((mode, {"pendientes": pending, "limite": limite}))
         else:
             self.comandos.put((mode, pending))
@@ -608,21 +609,35 @@ def build_workspace(page, worker_class):
     nomina = NominaPanel(page, siger)
     pnt = ft.Column([ft.Text("Plataforma Nacional de Transparencia", size=13, weight=ft.FontWeight.BOLD),
                      ft.Text("Este módulo se está implementando.", size=11)], expand=True)
+    cedula = CedulaPanel(page)
+    siger.cedula = cedula
     panels = [siger.control, nomina.control, pnt]
     for p in panels[1:]:
         p.visible = False
 
-    async def change_tab(e):
+    def tabbar(labels, handler):
+        return ft.Tabs(length=len(labels), selected_index=0, on_change=handler,
+            content=ft.TabBar(tabs=[ft.Tab(label=t, height=32) for t in labels],
+                label_text_style=ft.TextStyle(size=11, weight=ft.FontWeight.W_600),
+                unselected_label_text_style=ft.TextStyle(size=11),
+                indicator_color=ui.GREEN, label_color=ui.GREEN))
+
+    async def change_track(e):
         for i, panel in enumerate(panels):
-            panel.visible = i == tabs.selected_index
+            panel.visible = i == track_tabs.selected_index
         page.update()
 
-    tabs = ft.Tabs(length=3, selected_index=0, on_change=change_tab,
-                   content=ft.TabBar(tabs=[ft.Tab(label=t, height=32) for t in ("Registro Público de Comercio", "Nómina APF", "PNT")],
-                                     label_text_style=ft.TextStyle(size=11, weight=ft.FontWeight.W_600),
-                                     unselected_label_text_style=ft.TextStyle(size=11),
-                                     indicator_color=ui.GREEN, label_color=ui.GREEN))
-    return ft.Column([tabs, ft.Column(panels, expand=True, spacing=0)], expand=True, spacing=3), siger, nomina
+    track_tabs = tabbar(("Registro Público de Comercio", "Nómina APF", "PNT"), change_track)
+    track = ft.Column([track_tabs, ft.Column(panels, expand=True, spacing=0)],
+                      expand=True, spacing=3, visible=False)
+
+    async def change_main(e):
+        cedula.control.visible = tabs.selected_index == 0
+        track.visible = tabs.selected_index == 1
+        page.update()
+
+    tabs = tabbar(("Llenar cédula", "Rastrear empresas"), change_main)
+    return ft.Column([tabs, cedula.control, track], expand=True, spacing=3), siger, nomina
 
 
 def main(page, worker_class):
@@ -634,7 +649,8 @@ def main(page, worker_class):
         ui.notice(page, f"Ayuda · {ui.APP_TITLE}",
                   "SIGER 2.0 es el Sistema Integral de Gestión Registral, mediante el cual se consulta el Registro Público de Comercio. "
                   "Esta herramienta facilita la consulta por persona o razón social y la exportación de resultados. "
-                  "Conecta Chrome e inicia sesión manualmente. Nómina APF funciona de forma independiente. "
+                  "En Llenar cédula, carga la evaluación y el formato Excel; revisa sus datos y fotografía antes de exportar. "
+                  "Conecta Chrome e inicia sesión manualmente para RPC. Nómina APF funciona de forma independiente. "
                   "Pulsa las tarjetas para filtrar, el lápiz para editar y haz doble clic para ver detalles. "
                   "Las coincidencias por nombre no confirman identidad. Importar Archivo queda reservado para Estado de Cuenta Engine.")
 
@@ -650,7 +666,7 @@ def main(page, worker_class):
     async def close_window(e):
         if e.type != ft.WindowEventType.CLOSE or closing:
             return
-        if siger.running or siger.rpc.busy or nomina.running:
+        if siger.running or siger.rpc.busy or nomina.running or siger.cedula.busy or siger.cedula.evaluation:
             async def confirm(e):
                 page.pop_dialog()
                 await close()
@@ -686,3 +702,4 @@ def main(page, worker_class):
 
 def run(worker_class):
     ft.run(lambda page: main(page, worker_class))
+

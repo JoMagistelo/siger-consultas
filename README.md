@@ -164,3 +164,39 @@ El diagnóstico real mostró que la búsqueda inicial anunció 57 empresas pero 
 - En Ver socios se muestran páginas XML, páginas AJAX/DOM, páginas DOM y segundos. Las restringidas se distinguen en negritas y ocre. La navegación de apertura/cierre de ficha, selección de empresa y evidencias todavía usa el portal cuando es necesario; no se ha implementado un cliente HTTP independiente. No se cambia el acceso por pago, ni se crea una base de datos.
 
 Prueba: ejecutar VALIDAR.bat y después INICIAR.bat. Consultar el mismo criterio de 57 resultados con Todas las fichas públicas. Verificar el total de socios de una ficha de 262 registros, sus métricas y que las empresas restringidas sigan marcadas correctamente. Si las páginas XML son cero, el camino optimizado no estuvo disponible en esa sesión. Comparar el tiempo total y los mensajes de restauración de búsqueda. Probar también cero resultados y una consulta pequeña. No fusionar antes de confirmar en el portal real.
+
+
+## Llenar cédula (1.4.0)
+
+La aplicación conserva los colores y controles originales. **Llenar cédula**
+contiene **Llenar formato** y **Metadatos**. En **Rastrear empresas** siguen los
+módulos Registro Público de Comercio, Nómina APF y PNT.
+
+1. Carga la evaluación socioeconómica CSE (.xlsm o .xlsx compatible) y tu
+   plantilla de Cédula v1.0 (.xlsx). No se incluye ningún expediente o
+   plantilla con datos en el repositorio.
+2. Revisa los metadatos y las cuatro tablas mapeadas. No se ejecuta VBA:
+   se leen las celdas combinadas, las celdas enlazadas a los controles de
+   formulario y su catálogo Combos. Los renglones ocultos con datos se
+   señalan para revisión, no se incorporan automáticamente.
+3. Opcionalmente consulta la fotografía del directorio público (solo se
+   envían los tres campos de nombre de la persona evaluada). Una coincidencia
+   nominal única permite proponer la foto; confirma que corresponde a la
+   persona antes de incorporarla. Si no hay coincidencia única o la foto no
+   está disponible, puedes exportar sin imagen. No se consulta a familiares
+   o referencias. Se elimina la imagen de ejemplo del formato.
+4. Descarga una copia en Excel. Se conservan las demás hojas y secciones;
+   si hay datos preexistentes en tablas no solicitadas, se pide confirmación.
+   Los datos no declarados quedan en blanco; no se derivan RFC, CURP ni otros
+   identificadores a partir del nombre o nombre de archivo.
+
+La compatibilidad se valida con las hojas y encabezados de la versión CSE
+revisada y las tablas nombradas de Cédula v1.0; no es un lector de cualquier
+Excel. La información permanece en memoria salvo la copia que decides guardar.
+La situación jurídica se muestra únicamente como información declarada, no
+como clasificación ni decisión.
+
+RPC: las búsquedas con 10 o más resultados guardan solo el conteo. En el
+modal de coincidencias puedes recuperar el listado y luego una ficha
+individual o todas las pendientes, explícitamente. Las consultas con menos
+de diez coincidencias se recuperan automáticamente con el modo predeterminado.

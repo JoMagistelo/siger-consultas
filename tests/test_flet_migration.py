@@ -24,6 +24,21 @@ class FakeWorker:
 
 
 class TestMigration(unittest.TestCase):
+    def test_navegacion_cedula_y_rastreo(self):
+        page = Mock()
+        workspace, siger, nomina = build_workspace(page, FakeWorker)
+        self.assertEqual(workspace.controls[0].length, 2)
+        self.assertEqual([t.label for t in workspace.controls[0].content.tabs],
+                         ["Llenar cédula", "Rastrear empresas"])
+        self.assertTrue(siger.cedula.control.visible is not False)
+        self.assertTrue(siger.cedula.download.disabled)
+        self.assertFalse(workspace.controls[2].visible)
+        workspace.controls[0].selected_index = 1
+        asyncio.run(workspace.controls[0].on_change(None))
+        self.assertTrue(workspace.controls[2].visible)
+        self.assertFalse(siger.cedula.control.visible)
+        self.assertEqual(workspace.controls[2].controls[0].length, 3)
+
     def test_criteria_preserved(self):
         records = prepare_siger("NOMBRE FICTICIO PRUEBA\n | PRUEBA | ", "PERSONA", [])
         aplicar_edicion(records[0], "materno", "")
@@ -130,7 +145,7 @@ class TestMigration(unittest.TestCase):
             siger.drain()
             self.assertEqual(siger.session_light.bgcolor, color)
             self.assertEqual(siger.connected, connected)
-        self.assertEqual(VERSION, "1.3.0")
+        self.assertEqual(VERSION, "1.4.0")
 
     def test_filtered_pagination(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -247,7 +262,7 @@ class TestMigration(unittest.TestCase):
         accion, lote = siger.comandos.get_nowait()
         self.assertEqual(accion, "consultar_con_detalles")
         self.assertEqual(len(lote["pendientes"]), 1)
-        self.assertIsNone(lote["limite"])
+        self.assertEqual(lote["limite"], 9)
 
     def test_rpc_fichas_locales_durante_lote_y_sin_chrome(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -289,7 +304,7 @@ class TestMigration(unittest.TestCase):
         self.assertTrue(siger.comandos.empty())
 
     def test_rpc_umbral_configurable(self):
-        for valor, esperado in (("0", 0), ("20", 20), ("all", None)):
+        for valor, esperado in (("0", 0), ("5", 5), ("9", 9), ("20", 9), ("all", 9)):
             _, siger, _ = build_workspace(Mock(), FakeWorker)
             siger.input.value = "PERSONA FICTICIA PRUEBA"
             siger.extraccion.value = valor
@@ -325,8 +340,8 @@ class TestMigration(unittest.TestCase):
 
     def test_rpc_sin_beta_y_extraccion_completa_predeterminada(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
-        self.assertEqual(siger.extraccion.value, "all")
-        self.assertEqual(siger.extraccion.options[0].text, "Todas las fichas públicas")
+        self.assertEqual(siger.extraccion.value, "9")
+        self.assertEqual(siger.extraccion.options[0].text, "Auto: menos de 10 empresas")
         self.assertFalse(hasattr(siger, "parallel"))
         self.assertIs(siger.actions.controls[1], siger.extraccion)
         self.assertIsNone(siger.tipo.height)
@@ -375,3 +390,4 @@ class TestMigration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

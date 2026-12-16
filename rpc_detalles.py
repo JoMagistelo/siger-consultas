@@ -623,20 +623,32 @@ def vista_coincide(frame, criterios, lista, *, permitir_formulario_limpio=False)
         return False
 
 
-def extraccion_automatica(total, limite=10):
-    """0: solo empresas; None: todas las fichas; entero: umbral inclusivo."""
+def listado_automatico(total):
+    """Diez o más coincidencias: no paginar ni capturar fichas sin acción explícita."""
+    return 0 <= total < 10
+
+
+def listar_si_permitido(frame, criterios, cancelar, fase, cantidad):
+    """Conservar el conteo sin recorrer ni capturar páginas grandes."""
+    if not listado_automatico(cantidad):
+        return None
+    return listar(frame, criterios, cancelar, fase, cantidad=cantidad)
+
+
+def extraccion_automatica(total, limite=9):
+    """0: solo listado, umbral de seguridad obligatorio menor a 10."""
     if limite is not None and (type(limite) is not int or not 0 <= limite <= 30):
         raise ValueError("Umbral de extracción inválido.")
-    return total > 0 and (limite is None or total <= limite)
+    return 0 < total < 10 and (limite is None or total <= limite)
 
 
-def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
+def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar, *, pendientes=None):
     """Trabajo secuencial en el hilo del navegador; publicar cada ficha por separado.
 
     No repetir el listado completo. Si el portal conserva la tabla, se reutiliza.
     Los resultados parciales se entregan incluso si se interrumpe el recorrido.
     """
-    empresas = lista["empresas"]
+    empresas = [e for e in lista["empresas"] if pendientes is None or clave_empresa(e) in pendientes]
     retorno = False
     for i, empresa in enumerate(empresas, 1):
         if cancelar.is_set():
@@ -675,3 +687,4 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             break
         if cancelar.is_set():
             break
+

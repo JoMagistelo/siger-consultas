@@ -279,8 +279,8 @@ class Navegador(threading.Thread):
                                 self.enviar('error', texto=str(exc))
                         ultimo = 0
                     elif accion == 'consultar_con_detalles':
-                        from rpc_detalles import buscar, listar, RpcError, extraccion_automatica, precargar_fichas
-                        limite = datos['limite'] if isinstance(datos, dict) else 10
+                        from rpc_detalles import buscar, listar, RpcError, extraccion_automatica, listar_si_permitido, precargar_fichas
+                        limite = datos['limite'] if isinstance(datos, dict) else 9
                         pendientes = datos['pendientes'] if isinstance(datos, dict) else datos
                         contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
                         pagina = self.localizar(contextos)
@@ -304,12 +304,16 @@ class Navegador(threading.Thread):
                                 self.enviar('log', texto=texto)
                             try:
                                 cantidad = buscar(pagina, criterio, self.cancelar, fase)
-                                detalle = listar(pagina, criterio, self.cancelar, fase, cantidad=cantidad)
-                                rpc_listas[clave] = detalle
-                                rpc_activa = clave
-                                self.enviar('rpc_precargado', criterios=criterio, detalle=detalle)
                                 estado = 'ENCONTRADO' if cantidad else 'SIN RESULTADOS'
-                                mensaje = 'Coincidencias recuperadas; verificar identidad' if cantidad else ''
+                                detalle = listar_si_permitido(pagina, criterio, self.cancelar, fase, cantidad)
+                                if detalle is not None:
+                                    rpc_listas[clave] = detalle
+                                    rpc_activa = clave
+                                    self.enviar('rpc_precargado', criterios=criterio, detalle=detalle)
+                                    mensaje = 'Coincidencias recuperadas; verificar identidad' if cantidad else ''
+                                else:
+                                    mensaje = f'{cantidad} coincidencias. Listado y fichas bajo demanda.'
+                                    fase(mensaje)
                             except Exception as exc:
                                 estado = ('ENCONTRADO' if cantidad else 'SIN RESULTADOS') if cantidad is not None else 'ERROR'
                                 mensaje = (str(exc)[:180] if isinstance(exc, RpcError) else
@@ -335,10 +339,10 @@ class Navegador(threading.Thread):
                                 break
                         self.enviar('fin')
                         ultimo = 0
-                    elif accion in ('rpc_listar', 'rpc_revisar'):
+                    elif accion in ('rpc_listar', 'rpc_revisar', 'rpc_fichas_manual'):
                         # Los detalles comparten el mismo hilo propietario de Playwright.
                         # No ejecutar junto con el lote ni cambiar el motor rápido.
-                        from rpc_detalles import listar, revisar, vista_coincide
+                        from rpc_detalles import listar, revisar, vista_coincide, precargar_fichas
                         solicitud = datos['solicitud']
                         try:
                             contextos = browser.contexts if browser and browser.is_connected() else ([contexto] if contexto else [])
@@ -353,6 +357,18 @@ class Navegador(threading.Thread):
                                 detalle = listar(pagina, datos['criterios'], self.cancelar, fase)
                                 rpc_listas[clave] = detalle
                                 rpc_activa = clave
+                            elif accion == 'rpc_fichas_manual':
+                                lista = rpc_listas.get(clave)
+                                if lista is None:
+                                    raise ValueError('Recupera primero el listado de empresas.')
+                                pendientes = set(datos.get('pendientes', []))
+                                def publicar(empresa, ficha):
+                                    self.enviar('rpc_ficha_auto', criterios=datos['criterios'],
+                                                empresa=empresa, detalle=ficha)
+                                precargar_fichas(lambda: self.localizar(contextos), datos['criterios'], lista,
+                                                 self.cancelar, fase, publicar, pendientes=pendientes)
+                                rpc_activa = None
+                                detalle = lista
                             else:
                                 lista = rpc_listas.get(clave)
                                 reutilizar = (rpc_activa == clave and lista is not None and
@@ -778,3 +794,4 @@ if __name__ == '__main__':
     else:
         from app_flet import run
         run(Navegador)
+

@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from rpc_detalles import (TABLA, SOCIOS, RpcError, leer_paginador, convertir_filas,
                           recorrer, revisar, listar, vista_coincide, PAGO, REVISAR,
-                          extraccion_automatica, precargar_fichas, capturar_evidencia)
+                          extraccion_automatica, listado_automatico, listar_si_permitido, precargar_fichas, capturar_evidencia)
 
 EMP_HEADER = ["", "FME", "Nombre/Razón Social", "Oficina Registral"]
 SOC_HEADER = ["Estatus", "Nacionalidad", "Nombre", "Apellido paterno", "Apellido materno",
@@ -122,10 +122,21 @@ class RpcTests(unittest.TestCase):
 
     def test_umbral_inclusivo_y_modos(self):
         for total, limite, esperado in ((0, 10, False), (1, 10, True),
-                (10, 10, True), (11, 10, False), (57, 0, False), (57, None, True)):
+                (9, 9, True), (10, 10, False), (11, 10, False), (57, 0, False), (57, None, False)):
             self.assertEqual(extraccion_automatica(total, limite), esperado)
         with self.assertRaises(ValueError):
             extraccion_automatica(1, 31)
+        self.assertTrue(listado_automatico(9))
+        self.assertFalse(listado_automatico(10))
+        self.assertFalse(listado_automatico(57))
+
+    def test_listado_grande_no_descarga_paginas(self):
+        with patch("rpc_detalles.listar") as listar:
+            for cantidad in (10, 57):
+                self.assertIsNone(listar_si_permitido(None, {}, None, None, cantidad))
+            listar.assert_not_called()
+            self.assertIs(listar_si_permitido(None, {}, None, None, 9), listar.return_value)
+            listar.assert_called_once_with(None, {}, None, None, cantidad=9)
 
     def test_precarga_reutiliza_y_publica_cada_ficha(self):
         empresas = [{"fme": str(i), "razon": "EMPRESA", "oficina": "OFICINA", "pagina": 1}
@@ -209,3 +220,4 @@ class RpcBrowserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

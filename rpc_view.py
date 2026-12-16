@@ -137,7 +137,7 @@ class RpcView:
         key = tuple(record.criterios().items())
         lista = self.cache.get(key)
         if lista is None:
-            return "Solo conteo" if record.estado == "ENCONTRADO" else "—"
+            return ("Bajo demanda" if (record.registros or 0) >= 10 else "Solo conteo") if record.estado == "ENCONTRADO" else "—"
         total = lista["total"]
         if not total:
             return "Sin coincidencias"
@@ -186,7 +186,7 @@ class RpcView:
         self.dialog = None
         self.cambio_local = False
 
-    def request(self, accion, empresa=None):
+    def request(self, accion, empresa=None, pendientes=None):
         if self.busy or self.panel.running:
             return
         if not self.panel.connected:
@@ -202,8 +202,24 @@ class RpcView:
         datos = {"solicitud": self.pending, "criterios": self.criterios.copy()}
         if empresa is not None:
             datos["empresa"] = dict(empresa)
+        if pendientes is not None:
+            datos["pendientes"] = pendientes
         self.panel.comandos.put((accion, datos))
         self.render("espera", "Preparando navegación en el RPC…")
+
+    async def descargar_fichas(self, e):
+        if self.busy or self.panel.running or not self.panel.connected or not self.lista:
+            return
+        def pendiente(empresa):
+            ficha = self.fichas.get((self.key, clave_empresa(empresa))) or {}
+            return ficha.get("estado") != "RESTRINGIDA" and ficha.get("socios_estado") not in (
+                "COMPLETA", "RESTRINGIDA", "NO DISPONIBLE")
+        pendientes = [clave_empresa(empresa) for empresa in self.lista["empresas"] if pendiente(empresa)]
+        if not pendientes:
+            ui.notice(self.page, "RPC", "Todas las fichas disponibles ya fueron recuperadas.")
+            return
+        self.empresa = self.ficha = None
+        self.request("rpc_fichas_manual", pendientes=pendientes)
 
     async def update_list(self, e):
         if self.busy or self.panel.running or not self.panel.connected:
@@ -235,7 +251,7 @@ class RpcView:
                 self.render("ficha")
             else:
                 self.render("error", data["texto"])
-        elif data["accion"] == "rpc_listar":
+        elif data["accion"] in ("rpc_listar", "rpc_fichas_manual"):
             self.lista = data["detalle"]
             self.cache[self.key] = self.lista
             self.empresa = self.ficha = None
@@ -434,7 +450,7 @@ class RpcView:
             elif record.estado != "ENCONTRADO":
                 content.append(ft.Text("No hay coincidencias registrales disponibles para revisar.", size=11))
             elif self.lista is None:
-                content.append(ft.Text(self.errores_precarga.get(self.key, "Este resultado solo tiene el conteo. Consulta con detalles para recuperar las empresas."), size=11))
+                content.append(ft.Text(self.errores_precarga.get(self.key, "Solo se guardó el conteo. Recupera las empresas cuando necesites consultar sus fichas."), size=11))
                 if not self.panel.running and self.panel.connected:
                     actions.insert(0, ui.button("Recuperar empresas", self.update_list))
             else:
@@ -453,6 +469,8 @@ class RpcView:
                 actions = [ft.IconButton(icon=ft.Icons.REFRESH, tooltip="Actualizar coincidencias",
                                          on_click=self.update_list, disabled=self.panel.running or not self.panel.connected),
                            self.direct_socios, self.review,
+                           ft.OutlinedButton(content="Descargar fichas", on_click=self.descargar_fichas,
+                                             disabled=self.panel.running or not self.panel.connected),
                            ft.OutlinedButton(content="Ver evidencia", on_click=self.show_evidences,
                                              disabled=not self.lista["evidencias"]), *actions]
         elif view == "ficha":
@@ -526,3 +544,4 @@ class RpcView:
         self.dialog.actions = actions
         if getattr(self.dialog, "open", False):
             self.page.update()
+
