@@ -671,6 +671,7 @@ def main(page, worker_class):
                   "En RPC puedes buscar con un nombre o con nombre y apellido, sin completar los tres campos. "
                   "Para indicar apellidos compuestos o buscar solo por apellido usa Nombre(s) | Paterno | Materno. "
                   "En Llenar cédula, carga la evaluación y el formato Excel; revisa sus datos y fotografía antes de exportar. "
+                  "Usa Consultar cargos en Nómina APF para completar los vínculos y revisa las coincidencias antes de aplicarlas. "
                   "Conecta Chrome e inicia sesión manualmente para RPC. Nómina APF funciona de forma independiente. "
                   "Pulsa las tarjetas para filtrar, el lápiz para editar y haz doble clic para ver detalles. "
                   "Las coincidencias por nombre no confirman identidad. Importar Archivo queda reservado para Estado de Cuenta Engine.")
@@ -680,6 +681,7 @@ def main(page, worker_class):
         closing = True
         siger.motor.cancelar.set()
         nomina.cancelar.set()
+        siger.cedula.nomina_cancelar.set()
         siger.comandos.put(("salir", None))
         page.window.prevent_close = False
         await page.window.close()

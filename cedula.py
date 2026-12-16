@@ -1,7 +1,7 @@
 """Lectura local de la evaluación y llenado de una copia de la cédula.
 
 No se ejecuta VBA ni se guardan expedientes en una base de datos.
-El único servicio externo, solicitado por el operador, es el directorio público.
+Los servicios externos se consultan por nombre a solicitud del operador.
 """
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from openpyxl.drawing.spreadsheet_drawing import TwoCellAnchor, AnchorMarker
 from openpyxl.utils.cell import range_boundaries, get_column_letter
 from openpyxl.cell.cell import MergedCell
 from PIL import Image, ImageOps
+from nomina import normalizar as normalizar_nomina, URL as NOMINA_URL
 
 DIRECTORIO = ("https://directorio.buengobierno.gob.mx/"
               "Apidirectorio-1.0-SNAPSHOT/webresources/directorio")
@@ -55,6 +56,14 @@ class Evaluacion:
     personales: dict = field(default_factory=dict)
     secciones: dict = field(default_factory=dict)
     avisos: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CargoVinculo:
+    nombre: str
+    institucion: str
+    puesto: str
+    fecha: str
 
 
 def normalizar(texto):
@@ -288,20 +297,90 @@ def pago(adquisicion):
     return "Crédito" if "credito" in n else "Contado" if "contado" in n else None
 
 
-def mapear(evaluacion):
+def vinculos_origen(evaluacion):
+    """Mismo orden para la tabla, el plan de búsqueda y la revisión de cargos."""
     sec = evaluacion.secciones
-    result = dict.fromkeys(TABLAS)
-    links = []
     for r in sec.get("Referencias", []):
-        links.append({"Tipo Relación": r.get("Tipo de referencia"), "Especifique": r.get("Relación"),
+        yield ({"Tipo Relación": r.get("Tipo de referencia"), "Especifique": r.get("Relación"),
             "Nombre": r.get("Nombre"), "Fuente(s)": FUENTE,
-            "Observaciones": observaciones(r, ("Tipo de referencia", "Relación", "Nombre"))})
+            "Observaciones": observaciones(r, ("Tipo de referencia", "Relación", "Nombre"))}, None)
     for title, relation, kind in (("Hijos", "Hijo(a)", "Familiar"), ("Padres", None, "Familiar"),
             ("Hermanos", "Hermano(a)", "Familiar"), ("Dependientes económicos", None, "Dependiente económico")):
         for r in sec.get(title, []):
-            links.append({"Tipo Relación": kind, "Especifique": relation or r.get("Relación"),
+            yield ({"Tipo Relación": kind, "Especifique": relation or r.get("Relación"),
                 "Nombre": r.get("Nombre"), "Fuente(s)": FUENTE,
-                "Observaciones": observaciones(r, ("Nombre", "Relación"))})
+                "Observaciones": observaciones(r, ("Nombre", "Relación"))}, r.get("Edad"))
+
+
+def candidato_vinculo(row, edad):
+    """Sólo nombres utilizables; no buscar menores declarados ni marcadores."""
+    nombre = unicodedata.normalize("NFC", " ".join(texto(row.get("Nombre")).split()))
+    palabras = nombre.split()
+    try:
+        if edad is not None and float(edad) < 18:
+            return "", "Menor de edad declarado"
+    except (TypeError, ValueError):
+        pass
+    if (len(palabras) < 2 or any(c.isdigit() for c in nombre)
+            or not all(c.isalpha() or c in " .'-’" for c in nombre)
+            or normalizar(nombre) in ("no aplica", "no sabe", "no disponible", "sin dato",
+                "sin datos", "no proporciona", "no especificado", "no recuerda", "n/a")):
+        return "", "Nombre insuficiente o no disponible"
+    return normalizar_nomina(nombre), ""
+
+
+def plan_vinculos(evaluacion):
+    """Conserva los índices de filas, pero agrupa cada consulta nominal repetida."""
+    plan = {}
+    origen = list(vinculos_origen(evaluacion))
+    excluidos = {normalizar_nomina(texto(row.get("Nombre")))
+                 for row, edad in origen if candidato_vinculo(row, edad)[1] == "Menor de edad declarado"}
+    for i, (row, edad) in enumerate(origen):
+        consulta, _ = candidato_vinculo(row, edad)
+        if consulta and consulta not in excluidos:
+            plan.setdefault(consulta, []).append(i)
+    return plan
+
+
+def revisar_resultado_vinculo(nombre, resultado):
+    """Devuelve únicamente candidatos nominales exactos, nunca los sueldos."""
+    if resultado is None:
+        return "Pendiente de consulta", []
+    if resultado.consulta != normalizar_nomina(nombre):
+        return "Respuesta no correlacionada", []
+    if resultado.estado == "SIN RESULTADOS" and resultado.total == 0 and not resultado.detalles:
+        return "Sin coincidencias en Nómina APF", []
+    if (resultado.estado != "ENCONTRADO" or type(resultado.total) is not int
+            or resultado.total <= 0 or resultado.total != len(resultado.detalles)):
+        return "Consulta no verificada; reintenta", []
+    candidatos = []
+    for fila in resultado.detalles:
+        if normalizar(fila.get("nombre")) != normalizar(nombre):
+            continue
+        institucion, puesto = texto(fila.get("institution")), texto(fila.get("puesto"))
+        if institucion and puesto and resultado.fecha:
+            candidatos.append(CargoVinculo(texto(fila["nombre"]), institucion, puesto, resultado.fecha))
+    if not candidatos:
+        return "Sin coincidencia nominal exacta con institución y puesto", []
+    if len(candidatos) > 1:
+        return "Varias coincidencias exactas; verifica y elige un cargo", candidatos
+    return "Coincidencia nominal exacta; requiere confirmación", candidatos
+
+
+def mapear(evaluacion, *, cargos=None):
+    sec = evaluacion.secciones
+    result = dict.fromkeys(TABLAS)
+    links = []
+    elegibles = {i for indices in plan_vinculos(evaluacion).values() for i in indices} if cargos else set()
+    for i, (row, edad) in enumerate(vinculos_origen(evaluacion)):
+        cargo = (cargos or {}).get(i)
+        if (i in elegibles and isinstance(cargo, CargoVinculo)
+                and normalizar(row.get("Nombre")) == normalizar(cargo.nombre)
+                and cargo.institucion and cargo.puesto and cargo.fecha):
+            row["Institución actual"] = cargo.institucion
+            row["Puesto actual"] = cargo.puesto
+            row["Fuente(s)"] = (f"{FUENTE}; Nómina APF ({NOMINA_URL}, consulta {cargo.fecha})")
+        links.append(row)
     result["Vínculos"] = links
     result["Cuentas Bancarias"] = [
         {"Tipo": " — ".join(filter(None, (title, texto(r.get("Tipo"))))),
@@ -399,7 +478,7 @@ def _llenar_tabla(sh, table, rows, headers):
                 cell.number_format = "0.0%"
 
 
-def exportar(plantilla, destino, evaluacion, foto=None):
+def exportar(plantilla, destino, evaluacion, foto=None, *, cargos=None):
     """Escribe solo los datos personales y las cuatro tablas solicitadas."""
     plantilla, destino = Path(plantilla), Path(destino)
     if plantilla.resolve() == destino.resolve() or destino.suffix.lower() != ".xlsx":
@@ -410,7 +489,7 @@ def exportar(plantilla, destino, evaluacion, foto=None):
         a,b,_,_ = range_boundaries(sh.tables["DatosGen"].ref)
         for i,k in enumerate(PERSONALES):
             _celda(sh.cell(b+i+1,a), evaluacion.personales.get(k))
-        for title, rows in mapear(evaluacion).items():
+        for title, rows in mapear(evaluacion, cargos=cargos).items():
             name, headers = TABLAS[title]
             _llenar_tabla(sh, sh.tables[name], rows, headers)
         # El formato tiene una imagen de ejemplo; jamás reutilizarla para otra persona.

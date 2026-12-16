@@ -11,6 +11,8 @@ from app_flet import build_workspace, prepare_siger, pending_siger, prepare_nomi
 from core import aplicar_edicion
 from dgec_ui import header, GREEN, GREEN_DARK, GREEN_LIGHT, WHITE, VERSION
 from rpc_view import guardar_png_original
+from cedula import Evaluacion, mapear
+from nomina import Resultado
 
 
 class FakeWorker:
@@ -55,6 +57,35 @@ class TestMigration(unittest.TestCase):
         self.assertEqual(len(pending), 3)
         self.assertEqual([(r.nombre, r.paterno, r.materno) for _, r in pending],
                          [("JUAN", "", ""), ("JUAN", "PEREZ", ""), ("", "PEREZ", "")])
+
+    def test_cedula_consulta_cargos_agrupa_nombres_y_no_aplica_sin_confirmacion(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        cedula = siger.cedula
+        cedula.evaluation = Evaluacion(secciones={
+            "Referencias": [{"Nombre": "PERSONA FICTICIA"}, {"Nombre": "Persona Ficticia"}],
+            "Hijos": [{"Nombre": "MENOR FICTICIO", "Edad": 8}]})
+        cedula.render()
+        self.assertFalse(cedula.cargos_lookup.disabled)
+        def lote(pending, cancelar, avisos):
+            self.assertEqual(pending, [(0, "PERSONA FICTICIA")])
+            avisos.put(("fila", (0, Resultado("PERSONA FICTICIA", "ENCONTRADO", 1,
+                [{"nombre": "Persona Ficticia", "institution": "INST PRUEBA", "puesto": "PUESTO PRUEBA"}],
+                fecha="2026-12-16 12:00:00"))))
+            avisos.put(("fin", None))
+        with patch("cedula_ui.ejecutar_lote", side_effect=lote) as motor, \
+                patch.object(cedula, "review_cargos", new=AsyncMock()) as review:
+            asyncio.run(cedula._fetch_cargos())
+            motor.assert_called_once()
+            review.assert_awaited_once()
+        self.assertFalse(cedula.busy)
+        self.assertEqual(len(cedula.cargos_revision[0][1]), 1)
+        self.assertEqual(len(cedula.cargos_revision[1][1]), 1)
+        self.assertIn("Menor", cedula.cargos_revision[2][0])
+        self.assertEqual(cedula.cargos, {})
+        self.assertNotIn("Puesto actual", mapear(cedula.evaluation)["Vínculos"][0])
+        self.assertFalse(cedula.cargos_review.disabled)
+        cedula.reset_cargos()
+        self.assertEqual(cedula.cargos_revision, {})
 
     def test_criteria_preserved(self):
         records = prepare_siger("NOMBRE FICTICIO PRUEBA\n | PRUEBA | ", "PERSONA", [])

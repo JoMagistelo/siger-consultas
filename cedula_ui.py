@@ -1,12 +1,16 @@
 """Panel local de evaluación; ninguna carga de archivos al servidor."""
 from __future__ import annotations
 import asyncio
+import queue
+import threading
 from pathlib import Path
 import flet as ft
 
 import dgec_ui as ui
 from cedula import (extraer, mapear, validar_plantilla, exportar, buscar_foto,
-                    texto, presente, PERSONALES, TABLAS)
+                    texto, presente, PERSONALES, TABLAS, vinculos_origen,
+                    candidato_vinculo, plan_vinculos, revisar_resultado_vinculo)
+from nomina import ejecutar_lote
 
 
 def _tabla(title, rows, headers=None):
@@ -35,6 +39,10 @@ class CedulaPanel:
         self.photo = self.match = None
         self.template_warnings = []
         self.busy = False
+        self.cargos = {}
+        self.cargos_revision = {}
+        self.nomina_busy = False
+        self.nomina_cancelar = threading.Event()
         self.eval_name = ft.Text("Sin evaluación", size=11, expand=True)
         self.template_name = ft.Text("Sin plantilla", size=11, expand=True)
         self.status = ft.Text("Carga una evaluación y una plantilla de cédula.", size=11)
@@ -52,12 +60,17 @@ class CedulaPanel:
         self.discard_photo = ft.TextButton(content="Descartar fotografía", on_click=self.remove_photo, visible=False)
         self.clear = ft.OutlinedButton(content="Limpiar expediente", on_click=self.clear_all)
         self.download = ui.button("Descargar formato lleno", self.save, icon=ft.Icons.DOWNLOAD, gold=True, disabled=True)
+        self.cargos_status = ft.Text("Completa los cargos públicos de los vínculos mediante Nómina APF.", size=11)
+        self.cargos_lookup = ui.button("Consultar cargos en Nómina APF", self.lookup_cargos, icon=ft.Icons.SEARCH, disabled=True)
+        self.cargos_review = ft.OutlinedButton(content="Revisar cargos", on_click=self.review_cargos, disabled=True)
+        self.cargos_stop = ft.OutlinedButton(content="Detener consulta de cargos", on_click=self.stop_cargos, visible=False)
         self.preview = ft.Column([], spacing=9)
         self.metadata = ft.Column([], expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, visible=False)
         self.form = ft.Column([
             ft.Row([self.import_eval, self.eval_name, self.import_template, self.template_name]),
             ft.Row([self.photo_switch, self.retry_photo, self.discard_photo, self.clear, self.download], wrap=True),
             self.status, self.photo_status, self.template_note, self.template_confirm, self.photo_confirm,
+            ft.Row([self.cargos_lookup, self.cargos_review, self.cargos_stop], wrap=True), self.cargos_status,
             self.preview], expand=True, scroll=ft.ScrollMode.AUTO, spacing=7)
         async def change(e):
             self.form.visible = self.tabs.selected_index == 0
@@ -77,6 +90,10 @@ class CedulaPanel:
         self.discard_photo.visible = self.photo is not None
         self.discard_photo.disabled = self.busy
         self.template_confirm.disabled = self.busy
+        self.cargos_lookup.disabled = self.busy or not self.evaluation or not plan_vinculos(self.evaluation)
+        self.cargos_review.disabled = self.busy or not self.cargos_revision
+        self.cargos_stop.visible = self.nomina_busy
+        self.cargos_stop.disabled = self.nomina_cancelar.is_set()
         self.download.disabled = (self.busy or not self.evaluation or not self.template
             or (self.photo is not None and not self.photo_confirm.value)
             or (bool(self.template_warnings) and not self.template_confirm.value))
@@ -111,7 +128,7 @@ class CedulaPanel:
         if self.evaluation:
             personales = self._personales()
             self.preview.controls.append(self._profile(personales))
-            for title, rows in mapear(self.evaluation).items():
+            for title, rows in mapear(self.evaluation, cargos=self.cargos).items():
                 self.preview.controls.append(_tabla(title, rows, TABLAS[title][1]))
             self.metadata.controls.append(self._profile(personales))
             for title, rows in self.evaluation.secciones.items():
@@ -141,6 +158,7 @@ class CedulaPanel:
             return
         # Nunca mezclar datos de dos expedientes, ni conservar una foto anterior.
         self.evaluation = self.photo = self.match = None
+        self.reset_cargos()
         self.evaluation_path = None
         self.photo_confirm.value = self.photo_confirm.visible = False
         self.eval_name.value = path.name
@@ -230,10 +248,157 @@ class CedulaPanel:
     async def confirm_template(self, e):
         self._controls()
 
+    def reset_cargos(self):
+        self.cargos.clear()
+        self.cargos_revision.clear()
+        self.cargos_status.value = "Completa los cargos públicos de los vínculos mediante Nómina APF."
+
+    async def lookup_cargos(self, e):
+        if self.busy or not self.evaluation:
+            return
+        plan = plan_vinculos(self.evaluation)
+        if not plan:
+            return
+        async def start(e):
+            self.page.pop_dialog()
+            if self.busy or not self.evaluation:
+                return
+            await self._fetch_cargos()
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Consultar vínculos en Nómina APF"),
+            content=ft.Text(f"Se consultarán {len(plan)} nombres distintos en el portal público. "
+                "No se envían relaciones familiares, teléfonos, edades ni el archivo Excel. "
+                "Revisa las coincidencias antes de incorporarlas a la cédula.", size=12),
+            actions=[ft.TextButton(content="Cancelar", on_click=lambda e: self.page.pop_dialog()),
+                     ui.button("Consultar", start)]))
+
+    async def _fetch_cargos(self):
+        origen = list(vinculos_origen(self.evaluation))
+        plan = plan_vinculos(self.evaluation)
+        nombres = list(plan)
+        self.nomina_cancelar.clear()
+        self.busy = self.nomina_busy = True
+        self.cargos_revision.clear()
+        self.cargos_status.value = f"Consultando Nómina APF: 0 de {len(nombres)}…"
+        self._controls()
+        avisos = queue.Queue()
+        # Reutilizar el motor y una sola sesión de navegación para todos los nombres.
+        task = asyncio.create_task(asyncio.to_thread(ejecutar_lote,
+            list(enumerate(nombres)), self.nomina_cancelar, avisos))
+        resultados = {}
+        procesadas = set()
+        error_lote = False
+        try:
+            while True:
+                dirty = False
+                while True:
+                    try:
+                        kind, data = avisos.get_nowait()
+                    except queue.Empty:
+                        break
+                    if kind == "fila":
+                        i, r = data
+                        if 0 <= i < len(nombres):
+                            procesadas.add(i)
+                            # Guardar sólo candidatos y estado; los sueldos no se conservan.
+                            for indice in plan[nombres[i]]:
+                                row, _ = origen[indice]
+                                resultados[indice] = revisar_resultado_vinculo(texto(row.get("Nombre")), r)
+                            self.cargos_status.value = f"Nómina APF: {len(procesadas)} de {len(nombres)} consultas terminadas."
+                        dirty = True
+                    elif kind == "error":
+                        error_lote = True
+                        dirty = True
+                    elif kind == "fase" and not self.nomina_cancelar.is_set():
+                        self.cargos_status.value = f"Nómina APF ({len(procesadas)}/{len(nombres)}): {data}"
+                        dirty = True
+                if dirty:
+                    self.page.update()
+                if task.done() and avisos.empty():
+                    await task
+                    break
+                await asyncio.sleep(0.15)
+        except Exception:
+            error_lote = True
+            self.nomina_cancelar.set()
+            try:
+                await task
+            except Exception:
+                pass
+        finally:
+            self.busy = self.nomina_busy = False
+            elegibles = {i for indices in plan.values() for i in indices}
+            self.cargos_revision = {
+                i: resultados.get(i, (motivo or ("Pendiente de consulta" if i in elegibles else
+                                                 "Nombre excluido por coincidir con un menor declarado"), []))
+                for i, (row, edad) in enumerate(origen)
+                for _, motivo in (candidato_vinculo(row, edad),)
+            }
+            encontrados = sum(bool(candidates) for _, candidates in self.cargos_revision.values())
+            self.cargos_status.value = (f"{encontrados} vínculos con candidatos de cargo. "
+                "Revisa las coincidencias; no acreditan identidad ni vigencia del cargo por sí solas.")
+            if self.nomina_cancelar.is_set() or error_lote:
+                self.cargos_status.value += " Consulta detenida o incompleta; puedes reintentar."
+            self.render()
+        if self.cargos_revision:
+            await self.review_cargos(None)
+
+    async def stop_cargos(self, e):
+        self.nomina_cancelar.set()
+        self.cargos_status.value = "Deteniendo al finalizar la consulta en curso…"
+        self._controls()
+
+    async def review_cargos(self, e):
+        if self.busy or not self.evaluation or not self.cargos_revision:
+            return
+        origen = list(vinculos_origen(self.evaluation))
+        controls, selectors = [], {}
+        for i, (row, _) in enumerate(origen):
+            estado, candidates = self.cargos_revision.get(i, ("Pendiente de consulta", []))
+            titulo = " · ".join(filter(None, (texto(row.get("Nombre")) or "Sin nombre",
+                                                texto(row.get("Especifique")))))
+            items = [ft.Text(titulo, size=12, weight=ft.FontWeight.BOLD),
+                     ft.Text(estado, size=11)]
+            if candidates:
+                options = [ft.DropdownOption(key="omit", text="No incorporar")]
+                options.extend(ft.DropdownOption(key=str(j), text=f"{c.institucion} — {c.puesto}")
+                               for j, c in enumerate(candidates))
+                # Preseleccionar sólo candidatos únicos; nunca elegir por el usuario entre homónimos.
+                seleccion = next((str(j) for j, c in enumerate(candidates) if self.cargos.get(i) == c),
+                                 "0" if len(candidates) == 1 else "omit")
+                selector = ft.Dropdown(options=options, value=seleccion, text_size=11, expand=True)
+                selectors[i] = (selector, candidates)
+                items.append(ft.Row([selector]))
+                for c in candidates:
+                    items.append(ft.Text(f"{c.nombre} | {c.institucion} | {c.puesto}", size=10, selectable=True))
+            controls.append(ft.Container(ft.Column(items, spacing=4), padding=8, bgcolor=ui.CREAM, border_radius=5))
+        async def apply(e):
+            # Sólo se aplican los candidatos expresamente revisados en este diálogo.
+            seleccionados = {}
+            for i, (selector, candidates) in selectors.items():
+                value = selector.value
+                if value is not None and value.isdigit() and int(value) < len(candidates):
+                    seleccionados[i] = candidates[int(value)]
+            self.cargos = seleccionados
+            self.page.pop_dialog()
+            self.cargos_status.value = f"{len(self.cargos)} vínculos con cargo incorporado desde Nómina APF."
+            self.render()
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Revisar cargos públicos de los vínculos"),
+            content=ft.Column([
+                ft.Text("Confirma que corresponden a la persona. Nómina APF muestra puestos publicados; "
+                        "no certifica identidad ni vigencia. Los candidatos únicos están preseleccionados. "
+                        "Aplicar sustituye la selección anterior de cargos.", size=11),
+                ft.ListView(controls=controls, expand=True, spacing=6),
+            ], width=720, height=410),
+            actions=[ft.TextButton(content="Cancelar", on_click=lambda e: self.page.pop_dialog()),
+                     ui.button("Aplicar cargos seleccionados", apply)]))
+
     async def clear_all(self, e):
         if self.busy:
             return
         self.evaluation = self.evaluation_path = self.photo = self.match = None
+        self.reset_cargos()
         self.photo_confirm.value = self.photo_confirm.visible = False
         self.template_confirm.value = False
         self.eval_name.value = "Sin evaluación"
@@ -271,7 +436,7 @@ class CedulaPanel:
             from dataclasses import replace
             data = replace(self.evaluation, personales=self._personales())
             await asyncio.to_thread(exportar, self.template, dst, data,
-                                    self.photo if self.photo_confirm.value else None)
+                                    self.photo if self.photo_confirm.value else None, cargos=dict(self.cargos))
             self.status.value = "Cédula llena guardada correctamente."
             ui.notice(self.page, "Cédula", "Se guardó una copia del formato lleno.")
         except Exception as exc:

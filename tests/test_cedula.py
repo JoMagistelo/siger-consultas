@@ -10,7 +10,9 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 from openpyxl.utils import get_column_letter
 from cedula import (extraer, mapear, exportar, validar_plantilla, buscar_foto, url_foto,
-                    normalizar, TABLAS, PERSONALES)
+                    normalizar, TABLAS, PERSONALES, Evaluacion, CargoVinculo,
+                    plan_vinculos, revisar_resultado_vinculo)
+from nomina import Resultado
 
 
 def evaluacion_sintetica(path):
@@ -139,6 +141,67 @@ class TestCedula(unittest.TestCase):
         self.assertEqual(len(calls),1)
         self.assertIsNone(buscar_foto(family,lambda *a: b"[]")[0])
         self.assertIsNone(buscar_foto({"Nombre(s)":"NOMBRE"},lambda *a: self.fail("No debe consultar"))[0])
+
+    def test_plan_vinculos_deduplica_y_omite_nombres_no_validos(self):
+        ev = Evaluacion(secciones={
+            "Referencias": [{"Nombre": "  Nombre Ficticio Pérez ", "Teléfono": "0000000000"},
+                            {"Nombre": "No aplica"}, {"Nombre": "SOLO"}],
+            "Hijos": [{"Nombre": "MENOR FICTICIO", "Edad": 5},
+                      {"Nombre": "ADULTO FICTICIO", "Edad": 21}],
+            "Hermanos": [{"Nombre": "NOMBRE FICTICIO PEREZ"}, {"Nombre": "123 456"},
+                         {"Nombre": "MENOR FICTICIO"}]})
+        self.assertEqual(plan_vinculos(ev), {
+            "NOMBRE FICTICIO PEREZ": [0, 5], "ADULTO FICTICIO": [4]})
+
+    def test_candidatos_nomina_exigen_respuesta_completa_y_nombre_exacto(self):
+        fecha = "2026-12-16 12:00:00"
+        fila = {"nombre": "Nombre Ficticio Peña", "institution": "Institución ficticia",
+                "puesto": "Cargo ficticio", "sueldoBruto": 123, "sueldoNeto": 100}
+        consulta = "NOMBRE FICTICIO PENA"
+        r = Resultado(consulta, "ENCONTRADO", 1, [fila], fecha=fecha)
+        estado, candidatos = revisar_resultado_vinculo("NOMBRE FICTICIO PEÑA", r)
+        self.assertEqual(candidatos, [CargoVinculo(fila["nombre"], fila["institution"], fila["puesto"], fecha)])
+        self.assertNotIn("sueldo", repr(candidatos))
+        self.assertIn("confirmación", estado)
+        self.assertFalse(revisar_resultado_vinculo("Nombre Ficticio Pena", r)[1])
+        self.assertFalse(revisar_resultado_vinculo("Nombre Ficticio Peña",
+                         Resultado(consulta, "ENCONTRADO", 2, [fila], fecha=fecha))[1])
+        self.assertFalse(revisar_resultado_vinculo("Nombre Ficticio Peña",
+                         Resultado(consulta, "ERROR"))[1])
+        self.assertIn("Sin coincidencias", revisar_resultado_vinculo("Nombre Ficticio Peña",
+                      Resultado(consulta, "SIN RESULTADOS", 0))[0])
+        self.assertFalse(revisar_resultado_vinculo("Nombre Ficticio Peña",
+                         Resultado("OTRO NOMBRE", "ENCONTRADO", 1, [fila], fecha=fecha))[1])
+        self.assertEqual(len(revisar_resultado_vinculo("Nombre Ficticio Peña",
+            Resultado(consulta, "ENCONTRADO", 2, [fila, dict(fila, puesto="Otro cargo")], fecha=fecha))[1]), 2)
+
+    def test_cargos_confirmados_aparecen_en_vista_y_excel_sin_alterar_relaciones(self):
+        ev = extraer(self.source)
+        base = mapear(ev)
+        cargo = CargoVinculo("Referencia Ficticia", "INSTITUCION FICTICIA", "CARGO FICTICIO",
+                             "2026-12-16 12:00:00")
+        menor = CargoVinculo("HIJO FICTICIO", "INST NO", "CARGO NO", cargo.fecha)
+        cargos = {0: cargo, 1: menor, 2: cargo}
+        rows = mapear(ev, cargos=cargos)
+        self.assertEqual(rows["Vínculos"][0]["Institución actual"], cargo.institucion)
+        self.assertEqual(rows["Vínculos"][0]["Puesto actual"], cargo.puesto)
+        self.assertIn("Nómina APF", rows["Vínculos"][0]["Fuente(s)"])
+        self.assertEqual(rows["Vínculos"][0]["Observaciones"], base["Vínculos"][0]["Observaciones"])
+        self.assertEqual(rows["Vínculos"][0]["Nombre"], base["Vínculos"][0]["Nombre"])
+        self.assertEqual(rows["Vínculos"][1:], base["Vínculos"][1:])
+        self.assertEqual(rows["Vehículos"], base["Vehículos"])
+        self.assertEqual(mapear(ev), base)
+        exportar(self.template, self.output, ev, cargos=cargos)
+        w = load_workbook(self.output)
+        try:
+            sh = w["Datos Identificados"]
+            self.assertEqual(sh["AY4"].value, cargo.institucion)
+            self.assertEqual(sh["AZ4"].value, cargo.puesto)
+            self.assertIn("Nómina APF", sh["BB4"].value)
+            self.assertIn("0000000000", sh["BC4"].value)
+            self.assertIsNone(sh["AY5"].value)
+        finally:
+            w.close()
 
 
 if __name__ == "__main__":

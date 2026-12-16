@@ -183,9 +183,18 @@ módulos Registro Público de Comercio, Nómina APF y PNT.
    envían los tres campos de nombre de la persona evaluada). Una coincidencia
    nominal única permite proponer la foto; confirma que corresponde a la
    persona antes de incorporarla. Si no hay coincidencia única o la foto no
-   está disponible, puedes exportar sin imagen. No se consulta a familiares
-   o referencias. Se elimina la imagen de ejemplo del formato.
-4. Descarga una copia en Excel. Se conservan las demás hojas y secciones;
+   está disponible, puedes exportar sin imagen. No se consultan fotografías
+   de familiares o referencias. Se elimina la imagen de ejemplo del formato.
+4. Opcionalmente pulsa **Consultar cargos en Nómina APF** para consultar los
+   nombres de Vínculos (un solo envío por nombre normalizado; se omiten
+   menores declarados y nombres no utilizables). Sólo se envían nombres, no
+   relaciones, teléfonos, edades ni expedientes. Revisa los candidatos exactos:
+   los únicos se preseleccionan y los múltiples requieren elección explícita.
+   **Aplicar cargos seleccionados** rellena Institución actual y Puesto actual
+   y añade la fuente y fecha de consulta. No se incorporan remuneraciones ni
+   se afirma vigencia laboral o identidad únicamente por una coincidencia
+   nominal. Las filas no confirmadas quedan sin cargo.
+5. Descarga una copia en Excel. Se conservan las demás hojas y secciones;
    si hay datos preexistentes en tablas no solicitadas, se pide confirmación.
    Los datos no declarados quedan en blanco; no se derivan RFC, CURP ni otros
    identificadores a partir del nombre o nombre de archivo.
