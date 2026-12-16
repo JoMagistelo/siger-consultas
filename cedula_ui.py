@@ -11,6 +11,8 @@ from cedula import (extraer, mapear, validar_plantilla, exportar, buscar_foto,
                     texto, texto_campo, es_monetario, presente, PERSONALES, TABLAS, vinculos_origen,
                     candidato_vinculo, plan_vinculos, revisar_resultado_vinculo, metadatos_homologados)
 from nomina import ejecutar_lote
+from cedula_pdf import leer_hdg, leer_rce, conciliar
+from cedula import normalizar
 
 
 def _tabla(title, rows, headers=None):
@@ -40,6 +42,7 @@ class CedulaPanel:
         self.page = page
         self.evaluation = self.template = self.evaluation_path = None
         self.photo = self.match = None
+        self.hdg = self.rce = None
         self.template_warnings = []
         self.busy = False
         self.cargos = {}
@@ -48,6 +51,10 @@ class CedulaPanel:
         self.nomina_cancelar = threading.Event()
         self.eval_name = ft.Text("Sin evaluación", size=11, expand=True)
         self.template_name = ft.Text("Sin plantilla", size=11, expand=True)
+        self.hdg_name = ft.Text("Sin HDG", size=11, expand=True)
+        self.rce_name = ft.Text("Sin RCE", size=11, expand=True)
+        self.import_hdg = ft.OutlinedButton(content="Cargar HDG (PDF)", on_click=self.pick_hdg)
+        self.import_rce = ft.OutlinedButton(content="Cargar RCE (PDF)", on_click=self.pick_rce)
         self.status = ft.Text("Carga una evaluación y una plantilla de cédula.", size=11)
         self.photo_status = ft.Text("Sin fotografía", size=11)
         self.template_note = ft.Text("", size=11, color=ui.DANGER)
@@ -84,6 +91,7 @@ class CedulaPanel:
         self.metadata = ft.Column([self.meta_body], expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, visible=False)
         self.form = ft.Column([
             ft.Row([self.import_eval, self.eval_name, self.import_template, self.template_name]),
+            ft.Row([self.import_hdg, self.hdg_name, self.import_rce, self.rce_name]),
             ft.Row([self.clear, self.download], wrap=True),
             self.status, self.photo_status, self.template_note, self.template_confirm, self.photo_confirm,
             self.preview], expand=True, scroll=ft.ScrollMode.AUTO, spacing=7)
@@ -99,6 +107,7 @@ class CedulaPanel:
 
     def _controls(self):
         self.import_eval.disabled = self.import_template.disabled = self.clear.disabled = self.busy
+        self.import_hdg.disabled = self.import_rce.disabled = self.busy or not self.evaluation
         self.photo_confirm.disabled = self.busy
         self.form_section.disabled = self.meta_section.disabled = self.busy
         self.template_confirm.disabled = self.busy
@@ -111,11 +120,14 @@ class CedulaPanel:
             or (bool(self.template_warnings) and not self.template_confirm.value))
         self.page.update()
 
+    def _datos(self):
+        return conciliar(self.evaluation, self.hdg, self.rce)
+
     def _personales(self):
-        data = dict(self.evaluation.personales)
+        data = dict(self._datos().personales)
         # No reemplazar el puesto declarado. El directorio es una coincidencia
         # nominal propuesta, no una acreditación de identidad.
-        if self.photo_confirm.value and self.match and not presente(data.get("Puesto")):
+        if self.photo_confirm.value and self.match and not (self.hdg and presente(self.hdg.datos.get("Puesto"))):
             data["Puesto"] = self.match.get("despuesto")
         return data
 
@@ -155,17 +167,20 @@ class CedulaPanel:
         if self.evaluation:
             personales = self._personales()
             self.form_profile.content = self._profile(personales)
-            tables = mapear(self.evaluation, cargos=self.cargos)
+            data = self._datos()
+            tables = mapear(data, cargos=self.cargos)
+            if "Cédulas profesionales" in data.secciones:
+                tables["Trayectoria académica"] = data.secciones["Cédulas profesionales"]
             section = self._selector(self.form_section, tables, "Vínculos")
             self.cargos_panel.visible = section == "Vínculos"
-            self.form_table.content = _tabla(section, tables[section], TABLAS[section][1]) if section else None
+            self.form_table.content = _tabla(section, tables[section], TABLAS[section][1] if section in TABLAS else ("Cedula",)) if section else None
             self.meta_profile.content = self._profile(personales)
-            sections = metadatos_homologados(self.evaluation)
+            sections = metadatos_homologados(data)
             section = self._selector(self.meta_section, sections, "Identificación")
             self.meta_picker.visible = self.meta_table.visible = bool(section)
             self.meta_table.content = _tabla(section, sections[section]) if section else None
-            self.meta_warnings.value = "\n".join(self.evaluation.avisos)
-            self.meta_warnings.visible = bool(self.evaluation.avisos)
+            self.meta_warnings.value = "\n".join(data.avisos)
+            self.meta_warnings.visible = bool(data.avisos)
         else:
             # Quitar contenido del expediente anterior, incluso de controles ocultos.
             self.form_profile.content = self.form_table.content = None
@@ -179,6 +194,41 @@ class CedulaPanel:
         files = await ft.FilePicker().pick_files(allow_multiple=False,
             file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=extensions)
         return Path(files[0].path) if files and files[0].path else None
+
+    def _reset_documents(self):
+        self.hdg = self.rce = None
+        self.hdg_name.value = "Sin HDG"
+        self.rce_name.value = "Sin RCE"
+
+    async def pick_hdg(self, e):
+        await self._pick_pdf("hdg", leer_hdg)
+
+    async def pick_rce(self, e):
+        await self._pick_pdf("rce", leer_rce)
+
+    async def _pick_pdf(self, kind, reader):
+        if self.busy or not self.evaluation:
+            return
+        self.busy = True
+        self._controls()
+        try:
+            path = await self._path(["pdf"])
+            if path is None:
+                return
+            self.status.value = f"Leyendo {kind.upper()} localmente…"
+            self._controls()
+            document = await asyncio.to_thread(reader, path)
+            # Validar identidad y conciliación antes de sustituir una fuente.
+            conciliar(self.evaluation, document if kind == "hdg" else self.hdg,
+                      document if kind == "rce" else self.rce)
+            setattr(self, kind, document)
+            getattr(self, kind+"_name").value = path.name
+            self.status.value = f"{kind.upper()} procesado. Revisa los datos conciliados y avisos en Metadatos."
+        except Exception as exc:
+            self.status.value = str(exc) if isinstance(exc, ValueError) else f"No se pudo leer {kind.upper()}. Revisa los requisitos locales de OCR y el formato."
+        finally:
+            self.busy = False
+            self.render()
 
     async def pick_evaluation(self, e):
         if self.busy:
@@ -196,6 +246,7 @@ class CedulaPanel:
             return
         # Nunca mezclar datos de dos expedientes, ni conservar una foto anterior.
         self.evaluation = self.photo = self.match = None
+        self._reset_documents()
         self.reset_cargos()
         self.form_section.value = "Vínculos"
         self.meta_section.value = "Identificación"
@@ -393,7 +444,7 @@ class CedulaPanel:
                                for j, c in enumerate(candidates))
                 # Preseleccionar sólo candidatos únicos; nunca elegir por el usuario entre homónimos.
                 seleccion = next((str(j) for j, c in enumerate(candidates) if self.cargos.get(i) == c),
-                                 "0" if len(candidates) == 1 else "omit")
+                                 "0" if len(candidates) == 1 and normalizar(candidates[0].nombre) == normalizar(row.get("Nombre")) else "omit")
                 selector = ft.Dropdown(options=options, value=seleccion, text_size=11, expand=True)
                 selectors[i] = (selector, candidates)
                 items.append(ft.Row([selector]))
@@ -415,7 +466,7 @@ class CedulaPanel:
             modal=True, title=ft.Text("Revisar cargos públicos de los vínculos"),
             content=ft.Column([
                 ft.Text("Confirma que corresponden a la persona. Nómina APF muestra puestos publicados; "
-                        "no certifica identidad ni vigencia. Los candidatos únicos están preseleccionados. "
+                        "no certifica identidad ni vigencia. Los candidatos únicos con nombre en el mismo orden están preseleccionados. "
                         "Aplicar sustituye la selección anterior de cargos.", size=11),
                 ft.ListView(controls=controls, expand=True, spacing=6),
             ], width=720, height=410),
@@ -426,6 +477,7 @@ class CedulaPanel:
         if self.busy:
             return
         self.evaluation = self.evaluation_path = self.photo = self.match = None
+        self._reset_documents()
         self.reset_cargos()
         self.photo_confirm.value = self.photo_confirm.visible = False
         self.template_confirm.value = False
@@ -462,7 +514,7 @@ class CedulaPanel:
         self._controls()
         try:
             from dataclasses import replace
-            data = replace(self.evaluation, personales=self._personales())
+            data = replace(self._datos(), personales=self._personales())
             await asyncio.to_thread(exportar, self.template, dst, data,
                                     self.photo if self.photo_confirm.value else None, cargos=dict(self.cargos))
             self.status.value = "Cédula llena guardada correctamente."

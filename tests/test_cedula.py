@@ -83,11 +83,11 @@ class TestCedula(unittest.TestCase):
         self.assertIsNone(result.personales["CURP"])
         rows = mapear(result)
         self.assertEqual(len(rows["Vínculos"]), 6)
-        self.assertEqual(rows["Vínculos"][0]["Tipo Relación"], "Personal")
-        self.assertEqual(rows["Vínculos"][0]["Especifique"], "Amistad")
-        self.assertIn("0000000000", rows["Vínculos"][0]["Observaciones"])
-        self.assertEqual(rows["Vínculos"][1]["Especifique"], "Hijo(a)")
-        self.assertIn("Edad: 5", rows["Vínculos"][1]["Observaciones"])
+        self.assertEqual(rows["Vínculos"][5]["Tipo Relación"], "Personal")
+        self.assertEqual(rows["Vínculos"][5]["Especifique"], "Amistad")
+        self.assertIn("0000000000", rows["Vínculos"][5]["Observaciones"])
+        self.assertEqual(rows["Vínculos"][0]["Especifique"], "Hijo(a)")
+        self.assertIn("Edad: 5", rows["Vínculos"][0]["Observaciones"])
         self.assertEqual(rows["Cuentas Bancarias"][0]["Ultimos 4 digitos"], "0012")
         self.assertEqual(rows["Cuentas Bancarias"][0]["Tipo"], "Cuenta")
         self.assertIsNone(rows["Cuentas Bancarias"][0]["Observacion"])
@@ -259,7 +259,7 @@ class TestCedula(unittest.TestCase):
             "Hermanos": [{"Nombre": "NOMBRE FICTICIO PEREZ"}, {"Nombre": "123 456"},
                          {"Nombre": "MENOR FICTICIO"}]})
         self.assertEqual(plan_vinculos(ev), {
-            "NOMBRE FICTICIO PEREZ": [0, 5], "ADULTO FICTICIO": [4]})
+            "NOMBRE FICTICIO PEREZ": [2, 5], "ADULTO FICTICIO": [1]})
 
     def test_candidatos_nomina_exigen_respuesta_completa_y_nombre_exacto(self):
         fecha = "2026-12-16 12:00:00"
@@ -289,24 +289,24 @@ class TestCedula(unittest.TestCase):
         cargo = CargoVinculo("Referencia Ficticia", "INSTITUCION FICTICIA", "CARGO FICTICIO",
                              "2026-12-16 12:00:00")
         menor = CargoVinculo("HIJO FICTICIO", "INST NO", "CARGO NO", cargo.fecha)
-        cargos = {0: cargo, 1: menor, 2: cargo}
+        cargos = {5: cargo, 0: menor, 2: cargo}
         rows = mapear(ev, cargos=cargos)
-        self.assertEqual(rows["Vínculos"][0]["Institución actual"], cargo.institucion)
-        self.assertEqual(rows["Vínculos"][0]["Puesto actual"], cargo.puesto)
-        self.assertIn("Nómina APF", rows["Vínculos"][0]["Fuente(s)"])
-        self.assertEqual(rows["Vínculos"][0]["Observaciones"], base["Vínculos"][0]["Observaciones"])
-        self.assertEqual(rows["Vínculos"][0]["Nombre"], base["Vínculos"][0]["Nombre"])
-        self.assertEqual(rows["Vínculos"][1:], base["Vínculos"][1:])
+        self.assertEqual(rows["Vínculos"][5]["Institución actual"], cargo.institucion)
+        self.assertEqual(rows["Vínculos"][5]["Puesto actual"], cargo.puesto)
+        self.assertIn("Nómina APF", rows["Vínculos"][5]["Fuente(s)"])
+        self.assertEqual(rows["Vínculos"][5]["Observaciones"], base["Vínculos"][5]["Observaciones"])
+        self.assertEqual(rows["Vínculos"][5]["Nombre"], base["Vínculos"][5]["Nombre"])
+        self.assertEqual(rows["Vínculos"][:5], base["Vínculos"][:5])
         self.assertEqual(rows["Vehículos"], base["Vehículos"])
         self.assertEqual(mapear(ev), base)
         exportar(self.template, self.output, ev, cargos=cargos)
         w = load_workbook(self.output)
         try:
             sh = w["Datos Identificados"]
-            self.assertEqual(sh["AY4"].value, cargo.institucion)
-            self.assertEqual(sh["AZ4"].value, cargo.puesto)
-            self.assertIn("Nómina APF", sh["BB4"].value)
-            self.assertIn("0000000000", sh["BC4"].value)
+            self.assertEqual(sh["AY9"].value, cargo.institucion)
+            self.assertEqual(sh["AZ9"].value, cargo.puesto)
+            self.assertIn("Nómina APF", sh["BB9"].value)
+            self.assertIn("0000000000", sh["BC9"].value)
             self.assertIsNone(sh["AY5"].value)
         finally:
             w.close()

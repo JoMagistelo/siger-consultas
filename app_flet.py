@@ -16,6 +16,7 @@ from nomina import Resultado, ejecutar_lote, exportar_nomina, normalizar, prepar
 import dgec_ui as ui
 from rpc_view import RpcView
 from cedula_ui import CedulaPanel
+from cedula import plan_vinculos
 
 PAGE_SIZE = 80
 FILTERS = (
@@ -222,6 +223,8 @@ class SigerPanel(Panel):
                                 on_select=self.change_input)
         self.toolbar.width = 205
         self.toolbar.controls.insert(0, self.tipo)
+        self.vinculos = ft.OutlinedButton(content="Usar vínculos de cédula", icon=ft.Icons.PEOPLE, on_click=self.copy_vinculos)
+        self.toolbar.controls.append(self.vinculos)
         self.toolbar.controls.append(ft.Text("Doble clic: detalles · lápiz: editar", size=9,
                                               color=ft.Colors.ON_SURFACE_VARIANT))
         self.extraccion = ft.Dropdown(width=230, dense=True, text_size=11, value="9",
@@ -238,6 +241,27 @@ class SigerPanel(Panel):
         self.export.on_click = self.save
         self.status.value = "Conecta Chrome y resuelve el CAPTCHA manualmente."
         self.motor.start()
+
+    async def copy_vinculos(self, e):
+        if self.running or self.rpc.busy:
+            return
+        panel = getattr(self, "cedula", None)
+        if not panel or not panel.evaluation or panel.busy:
+            ui.notice(self.page, "Vínculos", "Carga primero la evaluación socioeconómica.")
+            return
+        names = list(plan_vinculos(panel.evaluation))
+        if not names:
+            ui.notice(self.page, "Vínculos", "No hay nombres válidos para consulta.")
+            return
+        # Sólo prepara el listado; no dispara consultas automáticamente.
+        existentes = (self.input.value or "").splitlines() if self.tipo.value == "PERSONA" else []
+        if self.tipo.value != "PERSONA" and (self.input.value or "").strip():
+            ui.notice(self.page, "Vínculos", "Cambia a Persona o limpia el listado de empresas antes de importar.")
+            return
+        self.tipo.value = "PERSONA"
+        self.input.value = "\n".join(dict.fromkeys(normalizar(x) for x in [*existentes, *names] if x.strip()))
+        self.prepare()
+        self.refresh()
 
     async def connect_browser(self, e):
         self.comandos.put(("conectar", None))
@@ -307,6 +331,7 @@ class SigerPanel(Panel):
     def set_busy(self, busy):
         super().set_busy(busy)
         self.tipo.disabled = busy
+        self.vinculos.disabled = busy
         self.extraccion.disabled = busy
         self.connect.disabled = busy
         self.connect.bgcolor = "#E5E5E5" if busy else ui.GREEN

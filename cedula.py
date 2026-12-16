@@ -370,16 +370,21 @@ def pago(adquisicion):
 def vinculos_origen(evaluacion):
     """Mismo orden para la tabla, el plan de búsqueda y la revisión de cargos."""
     sec = evaluacion.secciones
+    rows = []
     for r in sec.get("Referencias", []):
-        yield ({"Tipo Relación": r.get("Tipo de referencia"), "Especifique": r.get("Relación"),
+        rows.append(({"Tipo Relación": r.get("Tipo de referencia"), "Especifique": r.get("Relación"),
             "Nombre": r.get("Nombre"), "Fuente(s)": FUENTE,
-            "Observaciones": observaciones(r, ("Tipo de referencia", "Relación", "Nombre"))}, None)
+            "Observaciones": observaciones(r, ("Tipo de referencia", "Relación", "Nombre"))}, None))
     for title, relation, kind in (("Hijos", "Hijo(a)", "Familiar"), ("Padres", None, "Familiar"),
             ("Hermanos", "Hermano(a)", "Familiar"), ("Dependientes económicos", None, "Dependiente económico")):
         for r in sec.get(title, []):
-            yield ({"Tipo Relación": kind, "Especifique": relation or r.get("Relación"),
+            rows.append(({"Tipo Relación": kind, "Especifique": relation or r.get("Relación"),
                 "Nombre": r.get("Nombre"), "Fuente(s)": FUENTE,
-                "Observaciones": observaciones(r, ("Nombre", "Relación"))}, r.get("Edad"))
+                "Observaciones": observaciones(r, ("Nombre", "Relación"))}, r.get("Edad")))
+    def orden(item):
+        tipo = normalizar(item[0].get("Tipo Relación"))
+        return 0 if "famil" in tipo or "dependiente" in tipo else 1 if "personal" in tipo else 2 if "labor" in tipo else 3
+    yield from sorted(rows, key=orden)
 
 
 def candidato_vinculo(row, edad):
@@ -412,6 +417,11 @@ def plan_vinculos(evaluacion):
     return plan
 
 
+def coincidencia_nominal(a, b):
+    x, y = normalizar(a), normalizar(b)
+    return bool(x and y and (x == y or (len(x.split()) >= 3 and sorted(x.split()) == sorted(y.split()))))
+
+
 def revisar_resultado_vinculo(nombre, resultado):
     """Devuelve únicamente candidatos nominales exactos, nunca los sueldos."""
     if resultado is None:
@@ -425,7 +435,7 @@ def revisar_resultado_vinculo(nombre, resultado):
         return "Consulta no verificada; reintenta", []
     candidatos = []
     for fila in resultado.detalles:
-        if normalizar(fila.get("nombre")) != normalizar(nombre):
+        if not coincidencia_nominal(fila.get("nombre"), nombre):
             continue
         institucion, puesto = texto(fila.get("institution")), texto(fila.get("puesto"))
         if institucion and puesto and resultado.fecha:
@@ -434,7 +444,17 @@ def revisar_resultado_vinculo(nombre, resultado):
         return "Sin coincidencia nominal exacta con institución y puesto", []
     if len(candidatos) > 1:
         return "Varias coincidencias exactas; verifica y elige un cargo", candidatos
-    return "Coincidencia nominal exacta; requiere confirmación", candidatos
+    return ("Coincidencia nominal exacta; requiere confirmación" if normalizar(candidatos[0].nombre) == normalizar(nombre) else "Nombre en otro orden; verifica identidad antes de elegir"), candidatos
+
+
+def tipo_vehiculo(r):
+    if presente(r.get("Tipo")):
+        return r["Tipo"]
+    n = normalizar(" ".join(texto(r.get(k)) for k in ("Marca", "Submarca")))
+    for patron, etiqueta in ((r"\b(?:motocicleta|moto|motociclo|scooter)\b", "Motocicleta"), (r"\bcamioneta\b", "Camioneta"), (r"\bcamion\b", "Camión"), (r"\bremolque\b", "Remolque"), (r"\bbicicleta\b", "Bicicleta")):
+        if re.search(patron, n):
+            return etiqueta
+    return "Automóvil"
 
 
 def mapear(evaluacion, *, cargos=None):
@@ -445,7 +465,7 @@ def mapear(evaluacion, *, cargos=None):
     for i, (row, edad) in enumerate(vinculos_origen(evaluacion)):
         cargo = (cargos or {}).get(i)
         if (i in elegibles and isinstance(cargo, CargoVinculo)
-                and normalizar(row.get("Nombre")) == normalizar(cargo.nombre)
+                and coincidencia_nominal(row.get("Nombre"), cargo.nombre)
                 and cargo.institucion and cargo.puesto and cargo.fecha):
             row["Institución actual"] = cargo.institucion
             row["Puesto actual"] = cargo.puesto
@@ -455,8 +475,8 @@ def mapear(evaluacion, *, cargos=None):
     result["Cuentas Bancarias"] = [
         {"Tipo": r.get("Tipo"),
          "Institución": r.get("Institución"), "Ultimos 4 digitos": r.get("Últimos 4 dígitos"),
-         "Saldo al Corte": r.get("Saldo final"), "Observacion": observaciones(r,
-             ("Tipo", "Institución", "Últimos 4 dígitos", "Saldo final")) or None}
+         "Saldo al Corte": r.get("Saldo final"), "Observacion": "; ".join(filter(None, (texto(r.get("Observación")), observaciones(r,
+             ("Tipo", "Institución", "Últimos 4 dígitos", "Saldo final", "Observación"))))) or None}
         for title in ("Activos financieros", "Pasivos financieros") for r in sec.get(title, [])]
     result["Bienes inmuebles"] = [
         {"Tipo": r.get("Tipo"), "Situación": r.get("Titular(es)"), "%": r.get("%"), "M2": r.get("Superficie terreno"),
@@ -467,10 +487,10 @@ def mapear(evaluacion, *, cargos=None):
              "Propietario anterior", "Valor de la operación", "Dirección", "Fecha de adquisición"))}
         for r in sec.get("Inmuebles", [])]
     result["Vehículos"] = [
-        {"Marca": r.get("Marca"), "Modelo": r.get("Submarca"), "Año": r.get("Modelo (año)"),
+        {"Tipo": tipo_vehiculo(r), "Marca": r.get("Marca"), "Modelo": r.get("Submarca"), "Año": r.get("Modelo (año)"),
          "Forma Adquisición": r.get("Forma de adquisición"), "Transmisor": r.get("Propietario anterior"),
          "Valor": r.get("Valor de la operación"), "Forma de pago": pago(r.get("Forma de adquisición")), "Fecha Adquisición": r.get("Fecha de adquisición"),
-         "Fuente(s)": FUENTE, "Observación": observaciones(r, ("Marca", "Submarca", "Modelo (año)",
+         "Fuente(s)": FUENTE, "Observación": observaciones(r, ("Tipo", "Marca", "Submarca", "Modelo (año)",
               "Forma de adquisición", "Propietario anterior", "Valor de la operación", "Fecha de adquisición"))}
         for r in sec.get("Vehículos", [])]
     return result
@@ -511,7 +531,7 @@ def validar_plantilla(path):
         if any(sh.cell(r,c).value is not None for r in range(b+1,d+1)):
             warnings_.append("La segunda columna de DatosGen contiene datos no mapeados y se conservará.")
         for t in sh.tables.values():
-            if t.name in {"DatosGen", *(v[0] for v in TABLAS.values())}:
+            if t.name in {"DatosGen", "TrayAcad", "TrayLab", *(v[0] for v in TABLAS.values())}:
                 continue
             a,b,c,d = range_boundaries(t.ref)
             if any(sh.cell(r,col).value is not None for r in range(b+1,d+1) for col in range(a,c+1)):
@@ -554,7 +574,21 @@ def _llenar_tabla(sh, table, rows, headers):
         record = rows[r-b-1] if r-b-1 < len(rows) else {}
         for i,key in enumerate(headers):
             cell = sh.cell(r,a+i)
-            _celda(cell, record.get(key))
+            value = record.get(key)
+            if normalizar(key) in ("fecha de corte", "fecha adquisicion", "periodo de tiempo"):
+                if isinstance(value, datetime):
+                    value = value.date()
+                if isinstance(value, date):
+                    cell.number_format = "dd/mm/yyyy"
+                elif isinstance(value, str):
+                    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
+                        try:
+                            value = datetime.strptime(value, fmt).date()
+                            cell.number_format = "dd/mm/yyyy"
+                            break
+                        except ValueError:
+                            pass
+            _celda(cell, value)
             if key == "%" and isinstance(cell.value, (int, float)):
                 cell.number_format = "0.0%"
             elif es_monetario(key):
@@ -575,6 +609,20 @@ def exportar(plantilla, destino, evaluacion, foto=None, *, cargos=None):
         for title, rows in mapear(evaluacion, cargos=cargos).items():
             name, headers = TABLAS[title]
             _llenar_tabla(sh, sh.tables[name], rows, headers)
+        # Las cédulas profesionales son los únicos datos académicos extraídos.
+        # TrayLab debe quedar vacía; las demás columnas académicas son manuales.
+        if evaluacion.secciones.get("Cédulas profesionales") and "TrayAcad" not in sh.tables:
+            raise ValueError("La plantilla no contiene la tabla TrayAcad para las cédulas profesionales.")
+        if "TrayAcad" in sh.tables:
+            table = sh.tables["TrayAcad"]
+            headers = tuple(c.name for c in table.tableColumns)
+            key = next((h for h in headers if normalizar(h) == "cedula"), None)
+            if not key:
+                raise ValueError("No se reconoce la columna Cédula en TrayAcad.")
+            _llenar_tabla(sh, table, [{key: r["Cedula"]} for r in evaluacion.secciones.get("Cédulas profesionales", [])], headers)
+        if "TrayLab" in sh.tables:
+            table = sh.tables["TrayLab"]
+            _llenar_tabla(sh, table, [], tuple(c.name for c in table.tableColumns))
         # El formato tiene una imagen de ejemplo; jamás reutilizarla para otra persona.
         def region(img):
             marker = getattr(img.anchor, "_from", None)
