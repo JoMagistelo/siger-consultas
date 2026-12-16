@@ -339,6 +339,16 @@ class RpcView:
         self.fill_empresas(self.search.value or "")
         self.page.update()
 
+    @classmethod
+    def celda_disponibilidad(cls, ficha):
+        texto = cls.etiqueta(ficha)
+        restringida = texto == "Restringida"
+        color = "#956521" if restringida else ui.GREEN_DARK if ficha and ficha.get("socios_estado") == "COMPLETA" else ui.DANGER if texto == "Error de lectura" else None
+        celda = ui.cell(texto, 155, color=color)
+        if restringida:
+            celda.content.weight = ft.FontWeight.BOLD
+        return celda
+
     def fill_empresas(self, query):
         needle = normal(query)
         items = []
@@ -349,7 +359,7 @@ class RpcView:
             ficha = self.fichas.get((self.key, clave_empresa(empresa)))
             items.append(ft.Container(
                 ft.Row([ui.cell(empresa["fme"], 90), ui.cell(empresa["razon"], 340),
-                        ui.cell(empresa["oficina"], 150), ui.cell(self.etiqueta(ficha), 155)], spacing=0),
+                        ui.cell(empresa["oficina"], 150), self.celda_disponibilidad(ficha)], spacing=0),
                 bgcolor=ui.GREEN_LIGHT if selected else ui.CREAM if len(items) % 2 else ui.WHITE,
                 border=ft.Border.all(1, ui.GREEN) if selected else None,
                 on_click=partial(self.choose, empresa), padding=2, border_radius=4))
@@ -476,6 +486,9 @@ class RpcView:
             content.extend([ft.Text(self.empresa["razon"], size=13, weight=ft.FontWeight.BOLD),
                             ft.Text("Coincidencias de nombres no acreditan identidad. RFC vacío = no disponible.",
                                     size=10)])
+            metricas = self.ficha.get("metricas_socios")
+            if metricas:
+                content.append(ft.Text(f"Lectura: {metricas.get('AJAX_XML', 0)} páginas XML · {metricas.get('AJAX_DOM', 0)} AJAX/DOM · {metricas.get('DOM', 0)} DOM · {metricas['segundos']} s", size=10))
             if self.ficha.get("socios_estado") != "COMPLETA":
                 content.append(ft.Text("Lectura " + self.ficha.get("socios_estado", "INCOMPLETA").lower() + ": los registros disponibles todavía no constituyen la tabla completa.", size=11, color=ui.DANGER))
             self.search = ft.TextField(value=filtro_anterior, hint_text="Filtrar por nombre, apellidos o RFC disponible", text_size=11,

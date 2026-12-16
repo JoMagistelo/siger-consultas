@@ -151,3 +151,16 @@ Como prueba independiente, `DIAGNOSTICAR_RPC_RED.bat --directo` permite introduc
 El motor experimental también aprovecha directamente una respuesta ordinaria de apertura pública de socios cuando contiene todas las filas anunciadas y estas coinciden con la primera página visible de la misma ficha. Si no se puede comprobar la integridad, se conserva la extracción paginada existente. No cambia parámetros ocultos, no inventa endpoints ni permite acceder a fichas restringidas. No se ha verificado todavía el comportamiento real del servidor autenticado; por ello no se garantiza reducción del tiempo. Las evidencias se siguen capturando por el procedimiento anterior.
 
 `VALIDAR.bat` incluye las pruebas sintéticas de XML completo/paginado, coincidencia de vista, origen, errores de sesión y privacidad del diagnóstico.
+
+
+## Transporte híbrido RPC (1.3.0 experimental)
+
+El diagnóstico real mostró que la búsqueda inicial anunció 57 empresas pero devolvió diez; la segunda página de socios se solicitó con desplazamiento 10 y tamaño 10. Por tanto, no se presupone que el servicio entregue la lista completa en una respuesta. La búsqueda observada tardó 27.527 s; el cambio de página de socios observado, 155 ms. Son mediciones individuales, no garantías de rendimiento.
+
+- Cuando el control público declara una configuración PrimeFaces compatible, la búsqueda usa su llamada AJAX nativa sin clic físico. El portal conserva el ViewState y renderiza la tabla para las evidencias. Si la configuración no es compatible, conserva el botón ordinario.
+- Para paginar, se usa el paginador nativo del widget público, conservando el tamaño vigente y avanzando una página. Se correlaciona la respuesta con la tabla, desplazamiento, tamaño y frame. No se solicitan tamaños no ofrecidos.
+- Los socios se leen directamente del XML cuando el esquema, total, página y primera fila coinciden con la vista pública. Si no se reconoce el fragmento, se lee la misma página renderizada sin enviar otra solicitud. Cuando no existe un widget compatible, se usa la navegación anterior. Si una petición ya se despachó y falla, no se reenvía automáticamente.
+- Se conservan la primera página, estados parciales y actualización progresiva, con menos refrescos de Flet. Se intenta evitar repetir búsquedas al regresar de una ficha cuando se limpia el formulario pero la tabla coincide con la lista en memoria y el retorno propio fue confirmado.
+- En Ver socios se muestran páginas XML, páginas AJAX/DOM, páginas DOM y segundos. Las restringidas se distinguen en negritas y ocre. La navegación de apertura/cierre de ficha, selección de empresa y evidencias todavía usa el portal cuando es necesario; no se ha implementado un cliente HTTP independiente. No se cambia el acceso por pago, ni se crea una base de datos.
+
+Prueba: ejecutar VALIDAR.bat y después INICIAR.bat. Consultar el mismo criterio de 57 resultados con Todas las fichas públicas. Verificar el total de socios de una ficha de 262 registros, sus métricas y que las empresas restringidas sigan marcadas correctamente. Si las páginas XML son cero, el camino optimizado no estuvo disponible en esa sesión. Comparar el tiempo total y los mensajes de restauración de búsqueda. Probar también cero resultados y una consulta pequeña. No fusionar antes de confirmar en el portal real.

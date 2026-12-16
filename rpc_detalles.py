@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from core import analizar_xml
 from rpc_transporte import solicitud, socios_completos_respuesta
+from rpc_ajax import solicitar_pagina, estado_pagina, busqueda_nativa
 
 TABLA = "formValores:dataTableCaratula"
 SOCIOS = "formAltaSocio:tablaSocios"
@@ -184,9 +185,40 @@ def convertir_filas(data, tabla, total):
     return filas
 
 
-def siguiente(frame, tabla, actual, paginas, total, cancelar):
+def siguiente(frame, tabla, actual, paginas, total, cancelar, *, header=None):
     comprobar(cancelar)
     validar_origen(frame)
+    # La petición usa el propio widget del portal, con su ViewState y tamaño
+    # de página vigentes. Nunca se repite después de un despacho incierto.
+    directo = solicitar_pagina(frame, tabla, actual, paginas, total)
+    if directo is not None:
+        def confirmada():
+            estado = estado_pagina(frame, tabla)
+            if estado is not None and leer_paginador(estado["paginador"]) == (actual+1, paginas, total):
+                if estado["filas"] == directo["cantidad_esperada"]:
+                    return estado
+            return None
+        confirmado = esperar(frame.page, confirmada, cancelar, "No se confirmó la página AJAX solicitada.", 15000)
+        filas = directo["filas"]
+        # Socios: analizar XML sin leer cada celda de la interfaz.
+        # Empresas: conservar lectura DOM para vincular la evidencia original.
+        if (tabla == SOCIOS and header is not None and filas is not None
+                and len(filas) == directo["cantidad_esperada"] and all(len(f) == 13 for f in filas)):
+            contenido = {"header": header, "rows": filas}
+            try:
+                convertidas = convertir_filas(contenido, tabla, total)
+                primera = convertir_filas({"header": header, "rows": [confirmado["primera"]]}, tabla, total)
+                if convertidas[:1] == primera:
+                    contenido["transporte"] = "AJAX_XML"
+                    return (actual+1, paginas, total), contenido
+            except RpcError:
+                pass
+        # La página ya se solicitó: fallback de lectura, no nueva petición.
+        estado, contenido = leer_tabla(frame, tabla)
+        if estado != (actual+1, paginas, total) or len(contenido["rows"]) != directo["cantidad_esperada"]:
+            raise RpcError("La página AJAX no coincide con los registros anunciados.")
+        contenido["transporte"] = "AJAX_DOM"
+        return estado, contenido
     paginador = por_id(frame, tabla + "_paginator_bottom")
     boton = paginador.locator(".ui-paginator-next:visible")
     if boton.count() != 1 or "ui-state-disabled" in (boton.get_attribute("class") or ""):
@@ -223,7 +255,7 @@ def capturar_evidencia(frame, tabla, archivo):
                         scale="css")
 
 
-def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None):
+def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None, metricas=None):
     (actual, paginas, total), data = inicial if inicial is not None else leer_tabla(frame, tabla)
     if actual != 1:
         raise RpcError("La extracción debe comenzar en la primera página.")
@@ -231,7 +263,11 @@ def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial
     paginas_vistas = set()
     for numero in range(1, paginas+1):
         comprobar(cancelar)
-        fase(f"Recuperando {'empresas' if tabla == TABLA else 'socios'}: página {numero}/{paginas}")
+        if tabla == TABLA or numero == 1 or numero == paginas or numero % 5 == 0:
+            fase(f"Recuperando {'empresas' if tabla == TABLA else 'socios'}: página {numero}/{paginas}")
+        if metricas is not None:
+            modo = data.get("transporte", "DOM")
+            metricas[modo] = metricas.get(modo, 0) + 1
         actuales = convertir_filas(data, tabla, total)
         firma = tuple(tuple(r.values()) for r in actuales)
         if firma and firma in paginas_vistas:
@@ -247,7 +283,7 @@ def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial
         if avance is not None:
             avance(list(filas), total)
         if numero < paginas:
-            _, data = siguiente(frame, tabla, numero, paginas, total, cancelar)
+            _, data = siguiente(frame, tabla, numero, paginas, total, cancelar, header=data["header"])
     if len(filas) != total:
         raise RpcError(f"Extracción incompleta: {len(filas)} de {total} filas.")
     return filas, evidencias
@@ -296,8 +332,13 @@ def buscar(frame, criterios, cancelar, fase):
     }""", TABLA)
     # Usar el clic nativo para que PrimeFaces aplique su propia respuesta y ViewState.
     fase("Esperando respuesta de la búsqueda de SIGER…")
-    with frame.page.expect_response(respuesta_busqueda, timeout=TIMEOUT) as evento:
-        por_id(frame, BUSCAR).click(timeout=10000)
+    nativa = busqueda_nativa(frame)
+    with frame.page.expect_response(lambda r: respuesta_busqueda(r) and r.request.frame == frame, timeout=TIMEOUT) as evento:
+        if nativa:
+            if not busqueda_nativa(frame, ejecutar=True):
+                raise RpcError("La vista cambió antes de despachar la búsqueda AJAX.")
+        else:
+            por_id(frame, BUSCAR).click(timeout=10000)
     respuesta = evento.value
     if respuesta.status != 200:
         raise RpcError(f"El RPC respondió HTTP {respuesta.status}.")
@@ -347,11 +388,15 @@ def listar(frame, criterios, cancelar, fase, *, cantidad=None):
 
 def leer_ficha(frame):
     validar_origen(frame)
-    datos = {}
-    for label, identificador in CAMPOS.items():
-        campo = por_id(frame, identificador)
-        if campo.is_visible():
-            datos[label] = campo.input_value(timeout=5000).strip()
+    datos = frame.evaluate(r"""campos => {
+      const datos = {};
+      for (const [nombre, id] of Object.entries(campos)) {
+        const el = document.getElementById(id);
+        if (el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' &&
+            /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) datos[nombre] = String(el.value || '').trim();
+      }
+      return datos;
+    }""", CAMPOS)
     # La fecha puede ser un texto y no un input: leer únicamente la celda contigua.
     fecha = frame.evaluate(r"""() => {
       const form = document.getElementById('revisarFmeForm');
@@ -449,8 +494,8 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                          "mensaje": "El portal requiere pago para revisar la ficha."}
             return resultado
         datos = leer_ficha(ficha)
-        if normal(datos["FME"]) != normal(empresa["fme"]):
-            raise RpcError("El FME de la ficha no corresponde a la empresa seleccionada.")
+        if normal(datos["FME"]) != normal(empresa["fme"]) or normal(datos["Razón social"]) != normal(empresa["razon"]):
+            raise RpcError("La ficha no corresponde a la empresa seleccionada.")
         if datos.get("Oficina registral") and normal(datos["Oficina registral"]) != normal(empresa["oficina"]):
             raise RpcError("La oficina registral de la ficha no coincide.")
         resultado = {"estado": "PUBLICA", "datos": datos, "socios": [],
@@ -475,11 +520,16 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                 resultado["mensaje"] = "La consulta de socios requiere pago."
                 resultado["socios_estado"] = "RESTRINGIDA"
                 return resultado
+            ultimo_avance = 0.0
+            inicio_socios = time.monotonic()
             def socios_parciales(filas, total):
+                nonlocal ultimo_avance
                 resultado["socios"] = filas
                 resultado["socios_total"] = total
-                if avance is not None:
+                ahora = time.monotonic()
+                if avance is not None and (ultimo_avance == 0 or ahora - ultimo_avance >= 0.5 or len(filas) == total):
                     avance(dict(resultado))
+                    ultimo_avance = ahora
             inicial = leer_tabla(modal, SOCIOS)
             estado, data = inicial
             primeras = convertir_filas(data, SOCIOS, estado[2])
@@ -493,9 +543,14 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                 resultado["origen_socios"] = "RESPUESTA_XML"
                 socios_parciales(socios, estado[2])
             else:
-                resultado["origen_socios"] = "PAGINACION_PORTAL"
+                resultado["origen_socios"] = "PAGINACION_AJAX_O_PORTAL"
+                metricas = {}
                 socios, _ = recorrer(modal, SOCIOS, cancelar, fase, avance=socios_parciales,
-                                      inicial=inicial)
+                                      inicial=inicial, metricas=metricas)
+                resultado["metricas_socios"] = dict(metricas, segundos=round(time.monotonic()-inicio_socios, 2))
+                fase(f"Socios: {len(socios)} · XML: {metricas.get('AJAX_XML', 0)} páginas · "
+                     f"AJAX/DOM: {metricas.get('AJAX_DOM', 0)} · DOM: {metricas.get('DOM', 0)} · "
+                     f"{resultado['metricas_socios']['segundos']} s")
             resultado["socios"] = socios
             resultado["socios_estado"] = "COMPLETA"
         except Exception as exc:
@@ -527,27 +582,36 @@ def revisar(frame, criterios, empresa, cancelar, fase, *, reutilizar=False, avan
                     por_id(f, MODAL_SOCIOS).wait_for(state="hidden", timeout=10000)
                 if visible(f, FME) and visible(f, REGRESAR):
                     por_id(f, REGRESAR).click(timeout=10000)
-                    vista(page, (BUSCAR,), threading.Event(), 30000)
+                    regreso = vista(page, (BUSCAR,), threading.Event(), 30000)
+                    if resultado is not None:
+                        resultado["retorno_confirmado"] = visible(regreso, TABLA)
                     break
         except Exception:
             if resultado is not None:
                 resultado["aviso_regreso"] = "No se confirmó el regreso al buscador. Regresa manualmente en Chrome."
 
 
-def vista_coincide(frame, criterios, lista):
+def vista_coincide(frame, criterios, lista, *, permitir_formulario_limpio=False):
     """Reutilizar solo una vista viva que conserva el criterio y las filas guardadas."""
     try:
         validar_origen(frame)
         if visible(frame, MODAL_PAGO) or not visible(frame, TABLA):
             return False
+        valores = []
         for campo, valor in (("rsocial", criterios["razon"]), ("nombre", criterios["nombre"]),
                              ("apellido_paterno", criterios["paterno"]), ("apellido_materno", criterios["materno"])):
             control = por_id(frame, "formValores:" + campo)
             cantidad = control.count()
             if cantidad == 0 and not valor.strip():
                 continue
-            if cantidad != 1 or normal(control.input_value(timeout=2000)) != normal(valor):
+            if cantidad != 1:
                 return False
+            valores.append((normal(control.input_value(timeout=2000)), normal(valor)))
+        # Solo tras nuestro propio regreso confirmado: algunos formularios
+        # limpian los criterios, pero conservan la tabla del mismo resultado.
+        if any(a != b for a, b in valores) and not (
+                permitir_formulario_limpio and valores and all(not a for a, _ in valores)):
+            return False
         estado, data = leer_tabla(frame, TABLA)
         actual, _, total = estado
         if total != lista["total"]:
@@ -573,6 +637,7 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
     Los resultados parciales se entregan incluso si se interrumpe el recorrido.
     """
     empresas = lista["empresas"]
+    retorno = False
     for i, empresa in enumerate(empresas, 1):
         if cancelar.is_set():
             break
@@ -585,6 +650,7 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             break
         fase(f"Revisando ficha {i}/{len(empresas)}…")
         parcial = None
+        reutilizar = False
 
         def avance(datos):
             nonlocal parcial
@@ -592,7 +658,8 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             publicar(empresa, datos)
 
         try:
-            reutilizar = vista_coincide(frame, criterios, lista)
+            reutilizar = vista_coincide(frame, criterios, lista, permitir_formulario_limpio=True) if retorno else vista_coincide(frame, criterios, lista)
+            retorno = False
             if not reutilizar:
                 fase(f"Restaurando resultados para ficha {i}/{len(empresas)}…")
             ficha = revisar(frame, criterios, empresa, cancelar, fase,
@@ -602,6 +669,7 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             ficha["socios_estado"] = "INCOMPLETA" if parcial else "ERROR"
             ficha["mensaje"] = str(exc)[:220] if isinstance(exc, RpcError) else "No se completó la ficha."
         publicar(empresa, ficha)
+        retorno = ficha.get("retorno_confirmado", False) or (reutilizar and ficha.get("estado") == "RESTRINGIDA")
         if ficha.get("aviso_regreso"):
             fase("No se confirmó el regreso al buscador; las fichas restantes quedan pendientes.")
             break
