@@ -79,7 +79,7 @@ class Panel:
                        for _ in range(5)]
         self.values[3].color = ui.DANGER
         self.input = ft.TextField(expand=True, multiline=True, min_lines=3, max_lines=4, text_size=11,
-                                  hint_text="Pega un nombre o razón social por línea…" if is_siger
+                                  hint_text="Pega un nombre, nombre y apellido o razón social por línea…" if is_siger
                                   else "Pega un nombre por línea…")
         self.import_button = ft.OutlinedButton(content="Importar Archivo", icon=ft.Icons.UPLOAD_FILE,
                                                disabled=True, tooltip="Reservado para el Excel de Estado de Cuenta Engine")
@@ -631,13 +631,32 @@ def build_workspace(page, worker_class):
     track = ft.Column([track_tabs, ft.Column(panels, expand=True, spacing=0)],
                       expand=True, spacing=3, visible=False)
 
-    async def change_main(e):
-        cedula.control.visible = tabs.selected_index == 0
-        track.visible = tabs.selected_index == 1
+    # Navegación de módulos: botones sólidos, diferenciados de las subpestañas.
+    # Los paneles se conservan montados al cambiar de módulo.
+    async def change_main(index, e):
+        cedula.control.visible = index == 0
+        track.visible = index == 1
+        for i, button in enumerate(module_buttons):
+            button.bgcolor = ui.GREEN if i == index else ui.WHITE
+            button.color = ui.WHITE if i == index else ui.GREEN_DARK
         page.update()
 
-    tabs = tabbar(("Llenar cédula", "Rastrear empresas"), change_main)
-    return ft.Column([tabs, cedula.control, track], expand=True, spacing=3), siger, nomina
+    module_buttons = [
+        ft.FilledButton(content=label, icon=icon, height=42, width=182,
+            bgcolor=ui.GREEN if i == 0 else ui.WHITE,
+            color=ui.WHITE if i == 0 else ui.GREEN_DARK,
+            style=ft.ButtonStyle(text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_600)),
+            on_click=partial(change_main, i))
+        for i, (label, icon) in enumerate((
+            ("Llenar cédula", ft.Icons.DESCRIPTION),
+            ("Rastrear empresas", ft.Icons.SEARCH),
+        ))
+    ]
+    navigation = ft.Container(
+        ft.Row(module_buttons, spacing=8),
+        bgcolor=ui.GREEN_LIGHT, border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=6))
+    return ft.Column([navigation, cedula.control, track], expand=True, spacing=6), siger, nomina
 
 
 def main(page, worker_class):
@@ -649,6 +668,8 @@ def main(page, worker_class):
         ui.notice(page, f"Ayuda · {ui.APP_TITLE}",
                   "SIGER 2.0 es el Sistema Integral de Gestión Registral, mediante el cual se consulta el Registro Público de Comercio. "
                   "Esta herramienta facilita la consulta por persona o razón social y la exportación de resultados. "
+                  "En RPC puedes buscar con un nombre o con nombre y apellido, sin completar los tres campos. "
+                  "Para indicar apellidos compuestos o buscar solo por apellido usa Nombre(s) | Paterno | Materno. "
                   "En Llenar cédula, carga la evaluación y el formato Excel; revisa sus datos y fotografía antes de exportar. "
                   "Conecta Chrome e inicia sesión manualmente para RPC. Nómina APF funciona de forma independiente. "
                   "Pulsa las tarjetas para filtrar, el lápiz para editar y haz doble clic para ver detalles. "

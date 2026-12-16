@@ -9,7 +9,7 @@ from unittest.mock import Mock, AsyncMock, patch
 
 from app_flet import build_workspace, prepare_siger, pending_siger, prepare_nomina, filtered_indices, PAGE_SIZE
 from core import aplicar_edicion
-from dgec_ui import header, GREEN, VERSION
+from dgec_ui import header, GREEN, GREEN_DARK, GREEN_LIGHT, WHITE, VERSION
 from rpc_view import guardar_png_original
 
 
@@ -27,17 +27,34 @@ class TestMigration(unittest.TestCase):
     def test_navegacion_cedula_y_rastreo(self):
         page = Mock()
         workspace, siger, nomina = build_workspace(page, FakeWorker)
-        self.assertEqual(workspace.controls[0].length, 2)
-        self.assertEqual([t.label for t in workspace.controls[0].content.tabs],
-                         ["Llenar cédula", "Rastrear empresas"])
+        navigation = workspace.controls[0]
+        buttons = navigation.content.controls
+        self.assertEqual([b.content for b in buttons], ["Llenar cédula", "Rastrear empresas"])
+        self.assertEqual(navigation.bgcolor, GREEN_LIGHT)
+        self.assertEqual((buttons[0].bgcolor, buttons[0].color), (GREEN, WHITE))
+        self.assertEqual((buttons[1].bgcolor, buttons[1].color), (WHITE, GREEN_DARK))
         self.assertTrue(siger.cedula.control.visible is not False)
         self.assertTrue(siger.cedula.download.disabled)
         self.assertFalse(workspace.controls[2].visible)
-        workspace.controls[0].selected_index = 1
-        asyncio.run(workspace.controls[0].on_change(None))
+        asyncio.run(buttons[1].on_click(None))
         self.assertTrue(workspace.controls[2].visible)
         self.assertFalse(siger.cedula.control.visible)
         self.assertEqual(workspace.controls[2].controls[0].length, 3)
+        self.assertEqual((buttons[1].bgcolor, buttons[1].color), (GREEN, WHITE))
+        self.assertEqual((buttons[0].bgcolor, buttons[0].color), (WHITE, GREEN_DARK))
+        asyncio.run(buttons[0].on_click(None))
+        self.assertTrue(siger.cedula.control.visible)
+        self.assertFalse(workspace.controls[2].visible)
+
+    def test_partial_names_are_pending_and_sent_to_worker(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        siger.input.value = "JUAN\nJUAN PEREZ\n | PEREZ |"
+        siger.start_batch("consultar")
+        action, pending = siger.comandos.get_nowait()
+        self.assertEqual(action, "consultar")
+        self.assertEqual(len(pending), 3)
+        self.assertEqual([(r.nombre, r.paterno, r.materno) for _, r in pending],
+                         [("JUAN", "", ""), ("JUAN", "PEREZ", ""), ("", "PEREZ", "")])
 
     def test_criteria_preserved(self):
         records = prepare_siger("NOMBRE FICTICIO PRUEBA\n | PRUEBA | ", "PERSONA", [])

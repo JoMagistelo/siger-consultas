@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from rpc_detalles import (TABLA, SOCIOS, RpcError, leer_paginador, convertir_filas,
+from core import preparar
+from rpc_detalles import (TABLA, SOCIOS, RpcError, buscar, leer_paginador, convertir_filas,
                           recorrer, revisar, listar, vista_coincide, PAGO, REVISAR,
                           extraccion_automatica, listado_automatico, listar_si_permitido, precargar_fichas, capturar_evidencia)
 
@@ -17,6 +18,33 @@ SOC_HEADER = ["Estatus", "Nacionalidad", "Nombre", "Apellido paterno", "Apellido
 
 
 class RpcTests(unittest.TestCase):
+    def test_busqueda_parcial_limpia_apellidos_de_consulta_anterior(self):
+        for entrada, paterno in (("JUAN", ""), ("JUAN PEREZ", "PEREZ"), (" | PEREZ | ", "PEREZ")):
+            with self.subTest(entrada=entrada):
+                frame = MagicMock()
+                response = frame.page.expect_response.return_value.__enter__.return_value.value
+                response.status = 200
+                controles = {}
+                def control_por_id(_, ident):
+                    if ident not in controles:
+                        campo = MagicMock()
+                        campo.input_value.return_value = "CRITERIO ANTERIOR"
+                        controles[ident] = campo
+                    return controles[ident]
+                with patch("rpc_detalles.validar_origen"), \
+                     patch("rpc_detalles.visible", return_value=False), \
+                     patch("rpc_detalles.por_id", side_effect=control_por_id), \
+                     patch("rpc_detalles.busqueda_nativa", return_value=True), \
+                     patch("rpc_detalles.analizar_xml", return_value=(0, None)), \
+                     patch("rpc_detalles.esperar"):
+                    criterio = preparar(entrada, "PERSONA").criterios()
+                    self.assertEqual(buscar(frame, criterio, threading.Event(), lambda _: None), 0)
+                controles["formValores:nombre"].fill.assert_called_once_with(
+                    criterio["nombre"], timeout=8000)
+                controles["formValores:apellido_paterno"].fill.assert_called_once_with(
+                    paterno, timeout=8000)
+                controles["formValores:apellido_materno"].fill.assert_called_once_with("", timeout=8000)
+
     def test_paginador_y_cero_confirmado(self):
         self.assertEqual(leer_paginador("Página 2 de 6 (57 registros)"), (2, 6, 57))
         self.assertEqual(convertir_filas({"header": EMP_HEADER, "rows": [["Sin registros"]]}, TABLA, 0), [])
