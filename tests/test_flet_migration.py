@@ -87,6 +87,41 @@ class TestMigration(unittest.TestCase):
         cedula.reset_cargos()
         self.assertEqual(cedula.cargos_revision, {})
 
+    def test_cedula_muestra_perfil_horizontal_y_una_tabla_por_selector(self):
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel = siger.cedula
+        panel.evaluation = Evaluacion(personales={"Nombre(s)": "PERSONA FICTICIA"},
+            secciones={"Identificación": [{"Nombre(s)": "PERSONA FICTICIA"}],
+                       "Referencias": [{"Nombre": "REFERENCIA FICTICIA"}],
+                       "Activos financieros": [{"Tipo": "Nómina", "Saldo final": 1240.5}],
+                       "Vehículos": [{"Marca": "MARCA FICTICIA"}]})
+        panel.match = {"nombre": "PERSONA", "paterno": "FICTICIA", "nopersonal": "00000001",
+                       "cvepres": "NIVEL", "despuesto": "CARGO FICTICIO"}
+        panel.render()
+        self.assertEqual(panel.form_section.value, "Vínculos")
+        self.assertTrue(panel.cargos_panel.visible)
+        self.assertIn("Vínculos", panel.form_table.content.controls[0].value)
+        self.assertEqual(len(panel.form_section.options), 4)
+        info = panel.form_profile.content.content.controls[1].controls
+        profile_rows = info[0].controls[1].controls[0].controls
+        self.assertEqual(len(profile_rows), 2)  # encabezados y una fila horizontal
+        self.assertIn("Directorio público", info[-1].controls[0].value)
+        panel.form_section.value = "Cuentas Bancarias"
+        asyncio.run(panel.form_section.on_select(None))
+        self.assertFalse(panel.cargos_panel.visible)
+        self.assertIn("Cuentas Bancarias", panel.form_table.content.controls[0].value)
+        panel.meta_section.value = "Vehículos"
+        asyncio.run(panel.meta_section.on_select(None))
+        self.assertIn("Vehículos", panel.meta_table.content.controls[0].value)
+        self.assertEqual(panel.form_section.value, "Cuentas Bancarias")
+        self.assertFalse(hasattr(panel, "retry_photo"))
+        self.assertFalse(hasattr(panel, "discard_photo"))
+        panel.template = "formato.xlsx"
+        panel.photo = b"test-photo"
+        panel.photo_confirm.value = False
+        panel._controls()
+        self.assertFalse(panel.download.disabled)  # exportar sin foto no confirmada
+
     def test_criteria_preserved(self):
         records = prepare_siger("NOMBRE FICTICIO PRUEBA\n | PRUEBA | ", "PERSONA", [])
         aplicar_edicion(records[0], "materno", "")

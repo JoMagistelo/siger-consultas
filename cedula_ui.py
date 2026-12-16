@@ -8,7 +8,7 @@ import flet as ft
 
 import dgec_ui as ui
 from cedula import (extraer, mapear, validar_plantilla, exportar, buscar_foto,
-                    texto, presente, PERSONALES, TABLAS, vinculos_origen,
+                    texto, texto_campo, es_monetario, presente, PERSONALES, TABLAS, vinculos_origen,
                     candidato_vinculo, plan_vinculos, revisar_resultado_vinculo)
 from nomina import ejecutar_lote
 
@@ -18,14 +18,17 @@ def _tabla(title, rows, headers=None):
     if not rows:
         return ft.Column([ft.Text(title, weight=ft.FontWeight.BOLD, size=12),
                           ft.Text("Sin registros declarados", size=11)], spacing=3)
-    widths = [max(115, min(260, 8*len(h)+28)) for h in headers]
-    def cell(value, width, header=False):
-        return ft.Container(ft.Text(texto(value), size=10, selectable=not header,
+    widths = [max(115, min(310, 7*max(len(h), *(len(texto_campo(h, r.get(h))) for r in rows))+24))
+              for h in headers]
+    def cell(value, width, header=False, money=False):
+        return ft.Container(ft.Text(texto(value), size=11, selectable=not header,
+            text_align=ft.TextAlign.RIGHT if money else ft.TextAlign.LEFT,
             color=ui.WHITE if header else None, weight=ft.FontWeight.BOLD if header else None),
             width=width, padding=6)
     table = [ft.Container(ft.Row([cell(h,w,True) for h,w in zip(headers,widths)],
                                   spacing=0), bgcolor=ui.GREEN, border_radius=3)]
-    table.extend(ft.Container(ft.Row([cell(r.get(h), w) for h,w in zip(headers,widths)],
+    table.extend(ft.Container(ft.Row([cell(texto_campo(h, r.get(h)), w, money=es_monetario(h))
+                                      for h,w in zip(headers,widths)],
             spacing=0), bgcolor=ui.WHITE if i%2 == 0 else ui.ROW_ALT)
             for i,r in enumerate(rows))
     return ft.Column([ft.Text(f"{title} ({len(rows)})", weight=ft.FontWeight.BOLD, size=12),
@@ -48,29 +51,41 @@ class CedulaPanel:
         self.status = ft.Text("Carga una evaluación y una plantilla de cédula.", size=11)
         self.photo_status = ft.Text("Sin fotografía", size=11)
         self.template_note = ft.Text("", size=11, color=ui.DANGER)
-        self.photo_switch = ft.Checkbox(label="Consultar foto pública por nombre al cargar", value=True)
-        self.photo_confirm = ft.Checkbox(label="Confirmo que la foto y el registro corresponden al evaluado",
+        self.photo_confirm = ft.Checkbox(label="Confirmar identidad para incluir fotografía y puesto publicado",
                                          value=False, visible=False, on_change=self.confirm_photo)
         self.template_confirm = ft.Checkbox(label="Confirmo que las secciones existentes de la plantilla son correctas",
                                             value=False, visible=False, on_change=self.confirm_template)
         self.import_eval = ui.button("Cargar evaluación", self.pick_evaluation, icon=ft.Icons.UPLOAD_FILE)
         self.import_template = ft.OutlinedButton(content="Cargar formato de cédula", icon=ft.Icons.UPLOAD_FILE,
                                                  on_click=self.pick_template)
-        self.retry_photo = ft.OutlinedButton(content="Consultar fotografía", on_click=self.lookup_photo, disabled=True)
-        self.discard_photo = ft.TextButton(content="Descartar fotografía", on_click=self.remove_photo, visible=False)
         self.clear = ft.OutlinedButton(content="Limpiar expediente", on_click=self.clear_all)
         self.download = ui.button("Descargar formato lleno", self.save, icon=ft.Icons.DOWNLOAD, gold=True, disabled=True)
         self.cargos_status = ft.Text("Completa los cargos públicos de los vínculos mediante Nómina APF.", size=11)
         self.cargos_lookup = ui.button("Consultar cargos en Nómina APF", self.lookup_cargos, icon=ft.Icons.SEARCH, disabled=True)
         self.cargos_review = ft.OutlinedButton(content="Revisar cargos", on_click=self.review_cargos, disabled=True)
         self.cargos_stop = ft.OutlinedButton(content="Detener consulta de cargos", on_click=self.stop_cargos, visible=False)
-        self.preview = ft.Column([], spacing=9)
-        self.metadata = ft.Column([], expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, visible=False)
+        self.form_section = ft.Dropdown(label="Tabla de la cédula", width=290, dense=True,
+            text_size=12, value="Vínculos", on_select=self.change_section)
+        self.meta_section = ft.Dropdown(label="Sección de metadatos", width=290, dense=True,
+            text_size=12, value="Identificación", on_select=self.change_section)
+        self.cargos_panel = ft.Container(ft.Column([
+            ft.Row([self.cargos_lookup, self.cargos_review, self.cargos_stop], wrap=True),
+            self.cargos_status], spacing=3), bgcolor=ui.CREAM, border_radius=6, padding=8)
+        self.form_profile = ft.Container()
+        self.form_table = ft.Container()
+        self.meta_profile = ft.Container()
+        self.meta_picker = ft.Row([self.meta_section])
+        self.meta_table = ft.Container()
+        self.meta_warnings = ft.Text("", color=ui.DANGER, size=11, visible=False)
+        self.preview = ft.Column([self.form_profile, ft.Row([self.form_section]),
+                                  self.cargos_panel, self.form_table], spacing=9, visible=False)
+        self.meta_body = ft.Column([self.meta_profile, self.meta_picker, self.meta_table,
+                                    self.meta_warnings], spacing=8, visible=False)
+        self.metadata = ft.Column([self.meta_body], expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, visible=False)
         self.form = ft.Column([
             ft.Row([self.import_eval, self.eval_name, self.import_template, self.template_name]),
-            ft.Row([self.photo_switch, self.retry_photo, self.discard_photo, self.clear, self.download], wrap=True),
+            ft.Row([self.clear, self.download], wrap=True),
             self.status, self.photo_status, self.template_note, self.template_confirm, self.photo_confirm,
-            ft.Row([self.cargos_lookup, self.cargos_review, self.cargos_stop], wrap=True), self.cargos_status,
             self.preview], expand=True, scroll=ft.ScrollMode.AUTO, spacing=7)
         async def change(e):
             self.form.visible = self.tabs.selected_index == 0
@@ -84,18 +99,15 @@ class CedulaPanel:
 
     def _controls(self):
         self.import_eval.disabled = self.import_template.disabled = self.clear.disabled = self.busy
-        self.photo_switch.disabled = self.busy
-        self.retry_photo.disabled = self.busy or not self.evaluation
         self.photo_confirm.disabled = self.busy
-        self.discard_photo.visible = self.photo is not None
-        self.discard_photo.disabled = self.busy
+        self.form_section.disabled = self.meta_section.disabled = self.busy
         self.template_confirm.disabled = self.busy
         self.cargos_lookup.disabled = self.busy or not self.evaluation or not plan_vinculos(self.evaluation)
         self.cargos_review.disabled = self.busy or not self.cargos_revision
+        self.cargos_review.visible = bool(self.cargos_revision)
         self.cargos_stop.visible = self.nomina_busy
         self.cargos_stop.disabled = self.nomina_cancelar.is_set()
         self.download.disabled = (self.busy or not self.evaluation or not self.template
-            or (self.photo is not None and not self.photo_confirm.value)
             or (bool(self.template_warnings) and not self.template_confirm.value))
         self.page.update()
 
@@ -110,31 +122,55 @@ class CedulaPanel:
         picture = (ft.Image(src=self.photo, width=125, height=155, fit=ft.BoxFit.CONTAIN)
             if self.photo else ft.Container(ft.Text("Sin fotografía", size=11), width=125, height=155,
                 bgcolor=ui.CREAM, alignment=ft.Alignment.CENTER))
-        fields = [{"Campo": k, "Valor": v} for k,v in data.items()]
-        info = [_tabla("Datos personales", fields, ("Campo", "Valor"))]
+        info = [_tabla("Datos personales", [data], PERSONALES)]
         if self.match:
             info.append(ft.Text("Registro público confirmado" if self.photo_confirm.value
                 else "Coincidencia nominal pendiente de confirmar", size=11, color=ui.GREEN_DARK))
-            info.append(_tabla("Directorio público", [
-                {"Campo": "No. personal", "Valor": self.match.get("nopersonal")},
-                {"Campo": "Nivel", "Valor": self.match.get("cvepres")},
-                {"Campo": "Cargo publicado", "Valor": self.match.get("despuesto")}],
-                ("Campo", "Valor")))
-        return ft.Row([picture, ft.Column(info, expand=True)], vertical_alignment=ft.CrossAxisAlignment.START)
+            directorio = {
+                "Nombre publicado": " ".join(texto(self.match.get(k)) for k in ("nombre", "paterno", "materno")).strip(),
+                "No. personal": self.match.get("nopersonal"),
+                "Nivel": self.match.get("cvepres"),
+                "Cargo publicado": self.match.get("despuesto"),
+            }
+            info.append(_tabla("Directorio público", [directorio], tuple(directorio)))
+        return ft.Container(ft.Row([picture, ft.Column(info, expand=True, spacing=8)],
+                                   vertical_alignment=ft.CrossAxisAlignment.START),
+                            bgcolor=ui.WHITE, border_radius=8, padding=8)
+
+    async def change_section(self, e):
+        self.render()
+
+    @staticmethod
+    def _selector(selector, sections, default=None):
+        selector.options = [ft.DropdownOption(key=title, text=f"{title} ({len(rows)})")
+                            for title, rows in sections.items()]
+        if selector.value not in sections:
+            selector.value = default if default in sections else next(iter(sections), None)
+        return selector.value
 
     def render(self):
-        self.preview.controls.clear()
-        self.metadata.controls.clear()
+        self.preview.visible = self.meta_body.visible = self.evaluation is not None
         if self.evaluation:
             personales = self._personales()
-            self.preview.controls.append(self._profile(personales))
-            for title, rows in mapear(self.evaluation, cargos=self.cargos).items():
-                self.preview.controls.append(_tabla(title, rows, TABLAS[title][1]))
-            self.metadata.controls.append(self._profile(personales))
-            for title, rows in self.evaluation.secciones.items():
-                self.metadata.controls.append(_tabla(title, rows))
-            if self.evaluation.avisos:
-                self.metadata.controls.append(ft.Text("\n".join(self.evaluation.avisos), color=ui.DANGER, size=11))
+            self.form_profile.content = self._profile(personales)
+            tables = mapear(self.evaluation, cargos=self.cargos)
+            section = self._selector(self.form_section, tables, "Vínculos")
+            self.cargos_panel.visible = section == "Vínculos"
+            self.form_table.content = _tabla(section, tables[section], TABLAS[section][1]) if section else None
+            self.meta_profile.content = self._profile(personales)
+            sections = self.evaluation.secciones
+            section = self._selector(self.meta_section, sections, "Identificación")
+            self.meta_picker.visible = self.meta_table.visible = bool(section)
+            self.meta_table.content = _tabla(section, sections[section]) if section else None
+            self.meta_warnings.value = "\n".join(self.evaluation.avisos)
+            self.meta_warnings.visible = bool(self.evaluation.avisos)
+        else:
+            # Quitar contenido del expediente anterior, incluso de controles ocultos.
+            self.form_profile.content = self.form_table.content = None
+            self.meta_profile.content = self.meta_table.content = None
+            self.meta_warnings.value = ""
+            self.meta_warnings.visible = False
+            self.form_section.options = self.meta_section.options = []
         self._controls()
 
     async def _path(self, extensions):
@@ -159,6 +195,8 @@ class CedulaPanel:
         # Nunca mezclar datos de dos expedientes, ni conservar una foto anterior.
         self.evaluation = self.photo = self.match = None
         self.reset_cargos()
+        self.form_section.value = "Vínculos"
+        self.meta_section.value = "Identificación"
         self.evaluation_path = None
         self.photo_confirm.value = self.photo_confirm.visible = False
         self.eval_name.value = path.name
@@ -170,8 +208,7 @@ class CedulaPanel:
             self.evaluation_path = path
             self.status.value = "Evaluación extraída. Revisa los metadatos y el formato."
             self.render()
-            if self.photo_switch.value:
-                await self._fetch()
+            await self._fetch()
         except Exception as exc:
             self.status.value = str(exc) if isinstance(exc, ValueError) else "No se pudo leer la evaluación."
         finally:
@@ -217,32 +254,18 @@ class CedulaPanel:
         self.render()
         try:
             self.photo, self.match, self.photo_status.value = await asyncio.to_thread(buscar_foto, self.evaluation.personales)
-            self.photo_confirm.visible = self.photo is not None
-            if self.match:
-                self.photo_status.value += " Cargo publicado: " + texto(self.match.get("despuesto"))
+            self.photo_confirm.visible = self.match is not None
+            if self.photo is not None:
+                self.photo_status.value = "Fotografía disponible. Confirma la identidad para incluirla en la cédula."
         except Exception:
             self.photo_status.value = "Directorio o fotografía no disponibles. Puedes exportar sin imagen."
         self.render()
 
-    async def lookup_photo(self, e):
-        if self.busy or not self.evaluation:
-            return
-        self.busy = True
-        self._controls()
-        try:
-            await self._fetch()
-        finally:
-            self.busy = False
-            self.render()
-
-    async def remove_photo(self, e):
-        if not self.busy:
-            self.photo = self.match = None
-            self.photo_confirm.value = self.photo_confirm.visible = False
-            self.photo_status.value = "Fotografía descartada. La cédula se exportará sin imagen."
-            self.render()
-
     async def confirm_photo(self, e):
+        if self.match:
+            self.photo_status.value = ("Registro confirmado. Se incluirán los datos y la imagen disponible."
+                if self.photo_confirm.value else
+                "Registro pendiente de confirmar. Se exportará sin fotografía ni datos del directorio.")
         self.render()
 
     async def confirm_template(self, e):

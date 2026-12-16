@@ -175,16 +175,19 @@ módulos Registro Público de Comercio, Nómina APF y PNT.
 1. Carga la evaluación socioeconómica CSE (.xlsm o .xlsx compatible) y tu
    plantilla de Cédula v1.0 (.xlsx). No se incluye ningún expediente o
    plantilla con datos en el repositorio.
-2. Revisa los metadatos y las cuatro tablas mapeadas. No se ejecuta VBA:
-   se leen las celdas combinadas, las celdas enlazadas a los controles de
-   formulario y su catálogo Combos. Los renglones ocultos con datos se
-   señalan para revisión, no se incorporan automáticamente.
-3. Opcionalmente consulta la fotografía del directorio público (solo se
-   envían los tres campos de nombre de la persona evaluada). Una coincidencia
-   nominal única permite proponer la foto; confirma que corresponde a la
-   persona antes de incorporarla. Si no hay coincidencia única o la foto no
-   está disponible, puedes exportar sin imagen. No se consultan fotografías
-   de familiares o referencias. Se elimina la imagen de ejemplo del formato.
+2. Revisa los metadatos y las cuatro tablas mapeadas; ambas vistas tienen
+   datos personales horizontales, directorio público y un selector de sección
+   que muestra una tabla a la vez. No se ejecuta VBA: se leen las celdas
+   combinadas, las enlazadas a los controles de formulario y su catálogo
+   Combos. Los renglones ocultos de la evaluación CSE con datos se señalan
+   para revisión, no se incorporan automáticamente.
+3. Al cargar la evaluación se consulta la fotografía del directorio público
+   (solo se envían los tres campos de nombre de la persona evaluada). Una
+   coincidencia nominal única permite proponer la foto; confirma la identidad
+   para incorporarla. Si no la confirmas, se puede exportar sin imagen ni
+   puesto derivado del directorio. No se consultan fotografías de familiares
+   o referencias. Se elimina la imagen de ejemplo y se usa un tamaño físico
+   fijo que evita deformarla.
 4. Opcionalmente pulsa **Consultar cargos en Nómina APF** para consultar los
    nombres de Vínculos (un solo envío por nombre normalizado; se omiten
    menores declarados y nombres no utilizables). Sólo se envían nombres, no
@@ -197,7 +200,12 @@ módulos Registro Público de Comercio, Nómina APF y PNT.
 5. Descarga una copia en Excel. Se conservan las demás hojas y secciones;
    si hay datos preexistentes en tablas no solicitadas, se pide confirmación.
    Los datos no declarados quedan en blanco; no se derivan RFC, CURP ni otros
-   identificadores a partir del nombre o nombre de archivo.
+   identificadores a partir del nombre o nombre de archivo. Se hacen visibles
+   las filas de la hoja que contienen registros mapeados y se limpian filtros
+   de las tablas objetivo; las filas vacías no se desocultan. Los importes
+   se muestran con formato contable y conservan su valor numérico; Tipo de
+   cuenta usa directamente el tipo declarado y Observacion sólo los datos
+   adicionales existentes.
 
 La compatibilidad se valida con las hojas y encabezados de la versión CSE
 revisada y las tablas nombradas de Cédula v1.0; no es un lector de cualquier

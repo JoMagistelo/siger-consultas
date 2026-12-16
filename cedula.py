@@ -23,7 +23,9 @@ from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.drawing.image import Image as ExcelImage
-from openpyxl.drawing.spreadsheet_drawing import TwoCellAnchor, AnchorMarker
+from openpyxl.drawing.spreadsheet_drawing import OneCellAnchor, AnchorMarker
+from openpyxl.drawing.xdr import XDRPositiveSize2D
+from openpyxl.utils.units import pixels_to_EMU
 from openpyxl.utils.cell import range_boundaries, get_column_letter
 from openpyxl.cell.cell import MergedCell
 from PIL import Image, ImageOps
@@ -49,6 +51,11 @@ TABLAS = {
     "Vehículos": ("Tabla8", ("Tipo", "Marca", "Modelo", "Año", "Forma Adquisición",
         "Transmisor", "Valor", "Forma de pago", "Fecha Adquisición", "Fuente(s)", "Observación")),
 }
+# Importes monetarios (no identificadores, años, superficies ni porcentajes).
+FORMATO_CONTABLE = r'_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* 0.00_);_(@_)'
+CAMPOS_MONETARIOS = frozenset(("monto inicial", "saldo al corte", "cargos", "abonos",
+    "valor/renta", "valor", "valor de la operacion", "saldo final", "monto del enganche",
+    "monto del adeudo", "monto de la modificacion", "monto mensual", "saldo", "renta"))
 
 
 @dataclass
@@ -86,8 +93,21 @@ def texto(valor):
     return str(valor).strip()
 
 
+def es_monetario(campo):
+    return normalizar(campo) in CAMPOS_MONETARIOS
+
+
+def texto_campo(campo, valor):
+    """Mismo formato de presentación para las tablas y las observaciones."""
+    if es_monetario(campo) and type(valor) in (int, float):
+        return f"${valor:,.2f}" if valor >= 0 else f"(${abs(valor):,.2f})"
+    if campo == "%" and type(valor) in (int, float):
+        return f"{valor:.1%}"
+    return texto(valor)
+
+
 def observaciones(datos, excluir=()):
-    return "; ".join(f"{k}: {texto(v)}" for k, v in datos.items()
+    return "; ".join(f"{k}: {texto_campo(k, v)}" for k, v in datos.items()
                      if k not in excluir and presente(v))
 
 
@@ -383,9 +403,10 @@ def mapear(evaluacion, *, cargos=None):
         links.append(row)
     result["Vínculos"] = links
     result["Cuentas Bancarias"] = [
-        {"Tipo": " — ".join(filter(None, (title, texto(r.get("Tipo"))))),
+        {"Tipo": r.get("Tipo"),
          "Institución": r.get("Institución"), "Ultimos 4 digitos": r.get("Últimos 4 dígitos"),
-         "Saldo al Corte": r.get("Saldo final"), "Observacion": FUENTE}
+         "Saldo al Corte": r.get("Saldo final"), "Observacion": observaciones(r,
+             ("Tipo", "Institución", "Últimos 4 dígitos", "Saldo final")) or None}
         for title in ("Activos financieros", "Pasivos financieros") for r in sec.get(title, [])]
     result["Bienes inmuebles"] = [
         {"Tipo": r.get("Tipo"), "Situación": r.get("Titular(es)"), "%": r.get("%"), "M2": r.get("Superficie terreno"),
@@ -469,6 +490,16 @@ def _llenar_tabla(sh, table, rows, headers):
         table.ref = f"{get_column_letter(a)}{b}:{get_column_letter(c)}{end}"
         if table.autoFilter:
             table.autoFilter.ref = table.ref
+    # Una plantilla puede tener filas ocultas y filtros preexistentes. Mostrar
+    # sólo las filas con datos nuevos; las filas vacías no cambian su visibilidad.
+    if rows and table.autoFilter:
+        table.autoFilter.filterColumn = []
+        table.autoFilter.ref = table.ref
+    for r in range(b+1, b+len(rows)+1):
+        dimension = sh.row_dimensions[r]
+        dimension.hidden = False
+        if dimension.height == 0:
+            dimension.height = sh.sheet_format.defaultRowHeight or 15
     for r in range(b+1, end+1):
         record = rows[r-b-1] if r-b-1 < len(rows) else {}
         for i,key in enumerate(headers):
@@ -476,6 +507,8 @@ def _llenar_tabla(sh, table, rows, headers):
             _celda(cell, record.get(key))
             if key == "%" and isinstance(cell.value, (int, float)):
                 cell.number_format = "0.0%"
+            elif es_monetario(key):
+                cell.number_format = FORMATO_CONTABLE
 
 
 def exportar(plantilla, destino, evaluacion, foto=None, *, cargos=None):
@@ -499,16 +532,20 @@ def exportar(plantilla, destino, evaluacion, foto=None, *, cargos=None):
         old_photo = next((img for img in sh._images if region(img)), None)
         sh._images = [img for img in sh._images if not region(img)]
         if foto:
-            # Mantener la relación de aspecto sin deformar el retrato.
+            # Una imagen incrustada con ancla de dos celdas se estira cuando
+            # cambia la altura de las filas o el tamaño de sus columnas.
+            # Usar un lienzo proporcional y una extensión física fija.
             with Image.open(BytesIO(foto)) as portrait:
-                ratio = (old_photo.width, old_photo.height) if old_photo else (149, 186)
-                fitted = ImageOps.pad(portrait.convert("RGB"), ratio, color="white")
+                width, height = 149, 186
+                fitted = ImageOps.pad(ImageOps.exif_transpose(portrait).convert("RGB"),
+                                      (width, height), color="white")
                 buffer = BytesIO()
                 fitted.save(buffer, format="PNG")
                 buffer.seek(0)
             img = ExcelImage(buffer)
-            img.anchor = copy(old_photo.anchor) if old_photo else TwoCellAnchor(
-                _from=AnchorMarker(col=2,row=4), to=AnchorMarker(col=9,row=14))
+            marker = copy(old_photo.anchor._from) if old_photo else AnchorMarker(col=2, row=4)
+            img.anchor = OneCellAnchor(_from=marker, ext=XDRPositiveSize2D(
+                cx=pixels_to_EMU(width), cy=pixels_to_EMU(height)))
             sh.add_image(img)
         # Escritura atómica: no dejar un resultado parcialmente generado.
         import tempfile

@@ -9,9 +9,12 @@ from PIL import Image
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 from openpyxl.utils import get_column_letter
+from openpyxl.drawing.spreadsheet_drawing import TwoCellAnchor, OneCellAnchor, AnchorMarker
+from openpyxl.drawing.image import Image as ExcelImage
+from openpyxl.utils.units import pixels_to_EMU
 from cedula import (extraer, mapear, exportar, validar_plantilla, buscar_foto, url_foto,
                     normalizar, TABLAS, PERSONALES, Evaluacion, CargoVinculo,
-                    plan_vinculos, revisar_resultado_vinculo)
+                    plan_vinculos, revisar_resultado_vinculo, FORMATO_CONTABLE, texto_campo)
 from nomina import Resultado
 
 
@@ -85,6 +88,8 @@ class TestCedula(unittest.TestCase):
         self.assertEqual(rows["Vínculos"][1]["Especifique"], "Hijo(a)")
         self.assertIn("Edad: 5", rows["Vínculos"][1]["Observaciones"])
         self.assertEqual(rows["Cuentas Bancarias"][0]["Ultimos 4 digitos"], "0012")
+        self.assertEqual(rows["Cuentas Bancarias"][0]["Tipo"], "Cuenta")
+        self.assertIsNone(rows["Cuentas Bancarias"][0]["Observacion"])
         self.assertEqual(rows["Cuentas Bancarias"][0]["Saldo al Corte"], 0)
         self.assertEqual(rows["Cuentas Bancarias"][1]["Ultimos 4 digitos"], "0042")
         self.assertEqual(rows["Bienes inmuebles"][0]["Transmisor"], "TRANSMISOR FICTICIO")
@@ -109,12 +114,87 @@ class TestCedula(unittest.TestCase):
         self.assertEqual(s.tables["Vinculos"].ref,"AS3:BC9")
         self.assertEqual(s["CH4"].number_format,"0.0%")
         self.assertEqual(s["BY4"].value,0)
+        self.assertEqual(s["BY4"].number_format, FORMATO_CONTABLE)
         self.assertEqual(s["BV4"].value,"0012")
         self.assertEqual(w["Otro formato"]["A1"].value,"=1+1")
         self.assertEqual(len(s._images),1)
         w.close()
         with self.assertRaises(ValueError):
             exportar(self.template,self.template,result)
+
+    def test_filas_ocultas_y_filtros_no_esconden_bienes_ni_vehiculos(self):
+        ev = extraer(self.source)
+        ev.secciones["Vehículos"].append(dict(ev.secciones["Vehículos"][0], Marca="SEGUNDO AUTO"))
+        ev.secciones["Inmuebles"].append(dict(ev.secciones["Inmuebles"][0], Tipo="Terreno"))
+        ev.secciones["Activos financieros"].append({"Tipo":"Nómina", "Institución":"BANCO PRUEBA",
+            "Últimos 4 dígitos":"0001", "Saldo final":12345.67, "Observación":"Declaración de prueba"})
+        w = load_workbook(self.template)
+        sh = w["Datos Identificados"]
+        sh.row_dimensions[4].hidden = True
+        sh.row_dimensions[5].hidden = True
+        sh.row_dimensions[20].hidden = True
+        sh.tables["Tabla2"].autoFilter.add_filter_column(0, ["Sin coincidencia"])
+        sh.tables["Tabla8"].autoFilter.add_filter_column(1, ["Sin coincidencia"])
+        w.save(self.template)
+        w.close()
+        exportar(self.template, self.output, ev)
+        w = load_workbook(self.output)
+        try:
+            sh = w["Datos Identificados"]
+            self.assertFalse(sh.row_dimensions[4].hidden)
+            self.assertFalse(sh.row_dimensions[5].hidden)
+            self.assertTrue(sh.row_dimensions[20].hidden)
+            self.assertEqual(sh["CF4"].value, "Casa")
+            self.assertEqual(sh["CF5"].value, "Terreno")
+            self.assertEqual(sh["CV4"].value, "MARCA FICTICIA")
+            self.assertEqual(sh["CV5"].value, "SEGUNDO AUTO")
+            self.assertEqual(sh["BT5"].value, "Nómina")
+            self.assertEqual(sh["BY5"].value, 12345.67)
+            self.assertEqual(sh["BY5"].number_format, FORMATO_CONTABLE)
+            self.assertIn("Declaración de prueba", sh["CB5"].value)
+            self.assertEqual(sh["BV5"].value, "0001")
+            self.assertEqual(sh["CL4"].number_format, FORMATO_CONTABLE)
+            self.assertEqual(sh["DA4"].number_format, FORMATO_CONTABLE)
+            self.assertFalse(sh.tables["Tabla2"].autoFilter.filterColumn)
+            self.assertFalse(sh.tables["Tabla8"].autoFilter.filterColumn)
+        finally:
+            w.close()
+
+    def test_foto_no_hereda_ancla_deformada_de_plantilla(self):
+        w = load_workbook(self.template)
+        sh = w["Datos Identificados"]
+        old = BytesIO()
+        Image.new("RGB", (149, 186), "white").save(old, "PNG")
+        img = ExcelImage(old)
+        img.anchor = TwoCellAnchor(_from=AnchorMarker(col=2, row=4),
+                                   to=AnchorMarker(col=9, row=25))
+        sh.add_image(img)
+        w.save(self.template)
+        w.close()
+        portrait = BytesIO()
+        Image.new("RGB", (200, 300), "red").save(portrait, "PNG")
+        ev=extraer(self.source)
+        exportar(self.template, self.output, ev, portrait.getvalue())
+        w=load_workbook(self.output)
+        try:
+            picture=w["Datos Identificados"]._images[0]
+            self.assertIsInstance(picture.anchor, OneCellAnchor)
+            self.assertEqual((picture.anchor.ext.cx, picture.anchor.ext.cy),
+                             (pixels_to_EMU(149), pixels_to_EMU(186)))
+            with Image.open(BytesIO(picture._data())) as im:
+                self.assertEqual(im.size, (149,186))
+                self.assertEqual(im.getpixel((0, 0)), (255,255,255))
+                self.assertEqual(im.getpixel((74, 93)), (255,0,0))
+        finally:
+            w.close()
+
+    def test_formato_visual_de_montos_no_modifica_identificadores(self):
+        self.assertEqual(texto_campo("Saldo al Corte", 1652650.33), "$1,652,650.33")
+        self.assertEqual(texto_campo("Valor", 0), "$0.00")
+        self.assertEqual(texto_campo("abonos", None), "")
+        self.assertEqual(texto_campo("Ultimos 4 digitos", "0012"), "0012")
+        self.assertEqual(texto_campo("Año", 2022), "2022")
+        self.assertEqual(texto_campo("%", .5), "50.0%")
 
     def test_nombre_normalizado_and_photo(self):
         self.assertEqual(normalizar("  PEÑA  ÁGUILA "),"peña aguila")
