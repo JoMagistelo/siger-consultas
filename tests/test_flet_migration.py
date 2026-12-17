@@ -9,7 +9,7 @@ from unittest.mock import Mock, AsyncMock, patch
 
 from app_flet import build_workspace, prepare_siger, pending_siger, prepare_nomina, filtered_indices, PAGE_SIZE
 from core import aplicar_edicion
-from dgec_ui import header, GREEN, GREEN_DARK, GREEN_LIGHT, WHITE, VERSION
+from dgec_ui import header, BURGUNDY, BURGUNDY_DARK, BURGUNDY_LIGHT, WHITE, VERSION
 from rpc_view import guardar_png_original
 from cedula import Evaluacion, mapear
 from nomina import Resultado
@@ -32,9 +32,10 @@ class TestMigration(unittest.TestCase):
         navigation = workspace.controls[0]
         buttons = navigation.content.controls
         self.assertEqual([b.content for b in buttons], ["Llenar cédula", "Rastrear empresas"])
-        self.assertEqual(navigation.bgcolor, GREEN_LIGHT)
-        self.assertEqual((buttons[0].bgcolor, buttons[0].color), (GREEN, WHITE))
-        self.assertEqual((buttons[1].bgcolor, buttons[1].color), (WHITE, GREEN_DARK))
+        self.assertEqual(navigation.bgcolor, BURGUNDY_LIGHT)
+        self.assertEqual((buttons[0].bgcolor, buttons[0].color), (BURGUNDY, WHITE))
+        self.assertEqual((buttons[1].bgcolor, buttons[1].color), (WHITE, BURGUNDY_DARK))
+        self.assertEqual(navigation.content.alignment.value, "end")
         self.assertTrue(siger.cedula.control.visible is not False)
         self.assertTrue(siger.cedula.download.disabled)
         self.assertFalse(workspace.controls[2].visible)
@@ -42,8 +43,8 @@ class TestMigration(unittest.TestCase):
         self.assertTrue(workspace.controls[2].visible)
         self.assertFalse(siger.cedula.control.visible)
         self.assertEqual(workspace.controls[2].controls[0].length, 3)
-        self.assertEqual((buttons[1].bgcolor, buttons[1].color), (GREEN, WHITE))
-        self.assertEqual((buttons[0].bgcolor, buttons[0].color), (WHITE, GREEN_DARK))
+        self.assertEqual((buttons[1].bgcolor, buttons[1].color), (BURGUNDY, WHITE))
+        self.assertEqual((buttons[0].bgcolor, buttons[0].color), (WHITE, BURGUNDY_DARK))
         asyncio.run(buttons[0].on_click(None))
         self.assertTrue(siger.cedula.control.visible)
         self.assertFalse(workspace.controls[2].visible)
@@ -100,22 +101,53 @@ class TestMigration(unittest.TestCase):
         asyncio.run(siger.copy_vinculos(None))
         self.assertEqual(len(siger.records), 2)
 
-    def test_cedula_complementos_reiniciados_e_identidad_validada(self):
-        from cedula_pdf import HDG
+    def test_carga_expediente_multiple_e_identidad(self):
+        from cedula_pdf import HDG, RCE
+        from expediente import Documento
         _, siger, _ = build_workspace(Mock(), FakeWorker)
         panel = siger.cedula
-        panel.evaluation = Evaluacion(personales={"Nombre(s)": "Persona", "Apellido Paterno":"Ejemplo",
-            "Apellido Materno":"Prueba"})
-        panel.render()
-        self.assertFalse(panel.import_hdg.disabled)
-        with patch.object(panel, "_path", new=AsyncMock(return_value=Path("HDG.pdf"))), \
-             patch("cedula_ui.leer_hdg", return_value=HDG(datos={"Estado civil":"Soltero (a)"})):
-            asyncio.run(panel.pick_hdg(None))
+        ev = Evaluacion(personales={"Nombre(s)":"Persona","Apellido Paterno":"Ejemplo","Apellido Materno":"Prueba"})
+        hdg = HDG(datos={**ev.personales,"Estado civil":"Soltero (a)"})
+        with patch("cedula_ui.clasificar_lote", return_value=({
+                "hdg":Documento("hdg",Path("HDG.pdf"),hdg),
+                "rce":Documento("rce",Path("RCE.pdf"),RCE(nombre="Persona Ejemplo Prueba")),
+                "template":Documento("template",Path("formato.xlsx"),[]),
+            }, [])):
+            asyncio.run(panel.load_paths(["HDG.pdf","RCE.pdf","formato.xlsx"]))
+        self.assertTrue(panel.download.disabled)
+        self.assertEqual(panel.download.bgcolor, "#E5E5E5")
+        self.assertIn("3 de 4",panel.file_summary.value)
+        self.assertEqual(panel.file_cards["hdg"][2].value,"Recibido; falta CSE")
+        with patch("cedula_ui.clasificar_lote", return_value=({
+                "evaluation":Documento("evaluation",Path("CSE.xlsm"),ev)}, [])), \
+             patch("cedula_ui.buscar_foto", return_value=(None,None,"Sin foto")):
+            asyncio.run(panel.load_paths(["CSE.xlsm"]))
         self.assertEqual(panel._personales()["Estado civil"], "Soltero (a)")
-        asyncio.run(panel.clear_all(None))
+        self.assertFalse(panel.download.disabled)
+        self.assertEqual(panel.file_cards["hdg"][2].value,"Validado")
+        # Una nueva CSE no hereda los PDF de otra persona.
+        with patch("cedula_ui.clasificar_lote", return_value=({
+                "evaluation":Documento("evaluation",Path("otra.xlsm"),Evaluacion())}, [])), \
+             patch("cedula_ui.buscar_foto", return_value=(None,None,"Sin foto")):
+            asyncio.run(panel.load_paths(["otra.xlsm"]))
+        self.assertTrue(panel.download.disabled)
         self.assertIsNone(panel.hdg)
         self.assertIsNone(panel.rce)
-        self.assertTrue(panel.import_hdg.disabled)
+        asyncio.run(panel.clear_all(None))
+        self.assertIsNone(panel.template)
+        self.assertFalse(panel.import_expediente.disabled)
+        self.assertTrue(panel.download.disabled)
+        self.assertIn("0 de 4",panel.file_summary.value)
+
+    def test_selector_multiple_y_arrastre_misma_ruta(self):
+        from types import SimpleNamespace
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel=siger.cedula
+        with patch("cedula_ui.ft.FilePicker") as pick, patch.object(panel,"load_paths",new=AsyncMock()) as load:
+            pick.return_value.pick_files=AsyncMock(return_value=[SimpleNamespace(path="a.pdf"), SimpleNamespace(path="b.xlsx")])
+            asyncio.run(panel.pick_expediente(None))
+            self.assertTrue(pick.return_value.pick_files.call_args.kwargs["allow_multiple"])
+            load.assert_awaited_once_with(["a.pdf","b.xlsx"])
 
     def test_cedula_muestra_perfil_horizontal_y_una_tabla_por_selector(self):
         _, siger, _ = build_workspace(Mock(), FakeWorker)
@@ -152,7 +184,11 @@ class TestMigration(unittest.TestCase):
         panel.photo = b"test-photo"
         panel.photo_confirm.value = False
         panel._controls()
-        self.assertFalse(panel.download.disabled)  # exportar sin foto no confirmada
+        self.assertTrue(panel.download.disabled)  # faltan HDG y RCE
+        from cedula_pdf import HDG, RCE
+        panel.hdg, panel.rce = HDG(), RCE()
+        panel._controls()
+        self.assertFalse(panel.download.disabled)  # foto sigue siendo opcional
 
     def test_cedula_foto_encontrada_se_incluye_sin_activar_casilla_manualmente(self):
         from io import BytesIO
@@ -170,6 +206,8 @@ class TestMigration(unittest.TestCase):
             root = Path(tmp)
             panel.evaluation_path = root / "source.xlsx"
             panel.template = root / "plantilla.xlsx"
+            from cedula_pdf import HDG, RCE
+            panel.hdg, panel.rce = HDG(), RCE()
             plantilla_sintetica(panel.template)
             with patch("cedula_ui.buscar_foto", return_value=(picture.getvalue(), match, "Encontrada")):
                 asyncio.run(panel._fetch())
@@ -257,7 +295,7 @@ class TestMigration(unittest.TestCase):
         self.assertEqual(filtered_indices(siger.records, 4), [0, 3])
         asyncio.run(siger.toggle_filter(1, None))
         self.assertEqual(siger.active_filter, 1)
-        self.assertEqual(siger.metric_cards[1].border.top.color, GREEN)
+        self.assertEqual(siger.metric_cards[1].border.top.color, BURGUNDY)
         self.assertEqual(siger.range.value, "1–1 de 1")
         self.assertEqual(len(siger.records), 4)
         asyncio.run(siger.toggle_filter(1, None))

@@ -6,9 +6,7 @@ preinstalados; un documento digital se lee sin OCR.
 from dataclasses import dataclass, field, replace
 from copy import deepcopy
 from pathlib import Path
-import os
 import re
-import sys
 
 from cedula import normalizar, texto, presente
 
@@ -18,7 +16,6 @@ RFC_RE = r"[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}"
 CURP_RE = r"[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d"
 EMAIL = r"[\w.%+\-]+@[\w.\-]+\.[A-Za-z]{2,}"
 DATE_M = re.compile(r"(" + "|".join(MESES) + r")\s*-\s*(\d{2})$")
-MODELOS = ("PP-OCRv5_mobile_det", "latin_PP-OCRv5_mobile_rec")
 
 
 @dataclass
@@ -70,50 +67,10 @@ def _pdf(path):
     return doc
 
 
-def _model_root():
-    bases = [os.environ.get("PADDLEOCR_MODEL_ROOT"),
-             Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "models" / "paddleocr",
-             Path.home() / ".paddlex" / "official_models",
-             Path(__file__).resolve().parent.parent / "estado-cuenta-engine" / "models" / "paddleocr",
-             Path(__file__).resolve().parent.parent / "estado-cuenta-engine-master" / "models" / "paddleocr"]
-    for root in filter(None, bases):
-        root = Path(root)
-        if all((root / m).is_dir() for m in MODELOS):
-            return root
-    raise ValueError("No se encontraron los modelos locales PaddleOCR. Configura PADDLEOCR_MODEL_ROOT según OCR_CEDULA.md.")
-
-
 def _ocr(page):
-    """Una inferencia por página; salida de cajas/texto, igual a la ruta de ECE."""
-    root = _model_root()
-    os.environ.update(PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="1", HF_HUB_OFFLINE="1",
-                      TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1")
-    try:
-        import numpy as np
-        from paddleocr import PaddleOCR
-    except ImportError as exc:
-        raise ValueError("Instala el motor opcional requirements-ocr.txt (Python 3.12 o 3.13).") from exc
-    motor = PaddleOCR(device="cpu", text_detection_model_name=MODELOS[0],
-        text_detection_model_dir=str(root / MODELOS[0]), text_recognition_model_name=MODELOS[1],
-        text_recognition_model_dir=str(root / MODELOS[1]), use_doc_orientation_classify=False,
-        use_doc_unwarping=False, use_textline_orientation=False)
-    pix = page.get_pixmap(dpi=300, alpha=False)
-    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)[:, :, ::-1].copy()
-    words = []
-    for r in motor.predict(img):
-        for label, poly, score in zip(r["rec_texts"], r["rec_polys"], r["rec_scores"]):
-            if score >= .65 and label.strip():
-                xs, ys = zip(*poly)
-                words.append((min(xs), min(ys), max(xs), max(ys), label.strip()))
-    # Agrupación por renglones y orden horizontal, no por orden de detección.
-    bands = []
-    for box in sorted(words, key=lambda b: (b[1]+b[3])/2):
-        mid = (box[1]+box[3])/2
-        if bands and abs(mid-bands[-1][0]) < max(8, (box[3]-box[1])*.65):
-            bands[-1][1].append(box)
-        else:
-            bands.append((mid, [box]))
-    return "\n".join(" ".join(b[4] for b in sorted(row, key=lambda b:b[0])) for _,row in bands)
+    """Una inferencia por página con el runtime local de PaddleOCR."""
+    from ocr_runtime import leer_png
+    return leer_png(page.get_pixmap(dpi=300, alpha=False).tobytes("png"))
 
 
 def parse_hdg(texto_pdf):

@@ -28,3 +28,14 @@ Diagnostico/
 EvidenciasRPC/
 rpc_estructura*.json
 rpc_transporte*.json
+
+# Expedientes y motor OCR local: nunca versionar datos ni modelos.
+.venv-ocr/
+models/paddleocr/
+*.pdf
+*.xlsm
+private_validation/
+upload/
+expedientes*/
+!requirements-ocr.txt
+

@@ -7,11 +7,12 @@ from pathlib import Path
 import flet as ft
 
 import dgec_ui as ui
-from cedula import (extraer, mapear, validar_plantilla, exportar, buscar_foto,
+from cedula import (mapear, exportar, buscar_foto,
                     texto, texto_campo, es_monetario, presente, PERSONALES, TABLAS, vinculos_origen,
                     candidato_vinculo, plan_vinculos, revisar_resultado_vinculo, metadatos_homologados)
 from nomina import ejecutar_lote
-from cedula_pdf import leer_hdg, leer_rce, conciliar
+from cedula_pdf import conciliar
+from expediente import TIPOS, clasificar_lote, verificar_complemento
 from cedula import normalizar
 
 
@@ -28,7 +29,7 @@ def _tabla(title, rows, headers=None):
             color=ui.WHITE if header else None, weight=ft.FontWeight.BOLD if header else None),
             width=width, padding=6)
     table = [ft.Container(ft.Row([cell(h,w,True) for h,w in zip(headers,widths)],
-                                  spacing=0), bgcolor=ui.GREEN, border_radius=3)]
+                                  spacing=0), bgcolor=ui.BURGUNDY_DARK, border_radius=3)]
     table.extend(ft.Container(ft.Row([cell(texto_campo(h, r.get(h)), w, money=es_monetario(h))
                                       for h,w in zip(headers,widths)],
             spacing=0), bgcolor=ui.WHITE if i%2 == 0 else ui.ROW_ALT)
@@ -44,29 +45,39 @@ class CedulaPanel:
         self.photo = self.match = None
         self.hdg = self.rce = None
         self.template_warnings = []
+        self.doc_paths = {}
+        self.load_errors = []
         self.busy = False
         self.cargos = {}
         self.cargos_revision = {}
         self.nomina_busy = False
         self.nomina_cancelar = threading.Event()
-        self.eval_name = ft.Text("Sin evaluación", size=11, expand=True)
-        self.template_name = ft.Text("Sin plantilla", size=11, expand=True)
-        self.hdg_name = ft.Text("Sin HDG", size=11, expand=True)
-        self.rce_name = ft.Text("Sin RCE", size=11, expand=True)
-        self.import_hdg = ft.OutlinedButton(content="Cargar HDG (PDF)", on_click=self.pick_hdg)
-        self.import_rce = ft.OutlinedButton(content="Cargar RCE (PDF)", on_click=self.pick_rce)
-        self.status = ft.Text("Carga una evaluación y una plantilla de cédula.", size=11)
-        self.photo_status = ft.Text("Sin fotografía", size=11)
+        self.file_cards = {}
+        for key, title in TIPOS.items():
+            icon = ft.Icon(ft.Icons.PENDING_OUTLINED, color=ui.GOLD, size=19)
+            state = ft.Text("Pendiente", size=10, color=ui.GOLD)
+            filename = ft.Text("Sin archivo", size=10, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+            card = ft.Container(ft.Column([
+                ft.Row([icon, ft.Text(title, size=11, weight=ft.FontWeight.W_600,
+                                     color=ui.BURGUNDY_DARK, expand=True)], spacing=5),
+                state, filename], spacing=3), padding=9, border_radius=7,
+                bgcolor=ui.GOLD_LIGHT, border=ft.Border.all(1, "#E5E0DE"), expand=True)
+            self.file_cards[key] = (card, icon, state, filename)
+        self.status = ft.Text("Selecciona o arrastra los archivos del expediente.", size=11, expand=True)
+        self.file_summary = ft.Text("0 de 4 documentos · Faltan los cuatro archivos", size=11,
+                                    weight=ft.FontWeight.W_600, color=ui.BURGUNDY_DARK)
+        self.file_errors = ft.Text("", size=11, color=ui.DANGER, selectable=True, visible=False)
+        self.photo_status = ft.Text("", size=11, visible=False)
         self.template_note = ft.Text("", size=11, color=ui.DANGER)
         self.photo_confirm = ft.Checkbox(label="Incluir fotografía y puesto propuestos por el directorio",
                                          value=False, visible=False, on_change=self.confirm_photo)
         self.template_confirm = ft.Checkbox(label="Confirmo que las secciones existentes de la plantilla son correctas",
                                             value=False, visible=False, on_change=self.confirm_template)
-        self.import_eval = ui.button("Cargar evaluación", self.pick_evaluation, icon=ft.Icons.UPLOAD_FILE)
-        self.import_template = ft.OutlinedButton(content="Cargar formato de cédula", icon=ft.Icons.UPLOAD_FILE,
-                                                 on_click=self.pick_template)
-        self.clear = ft.OutlinedButton(content="Limpiar expediente", on_click=self.clear_all)
-        self.download = ui.button("Descargar formato lleno", self.save, icon=ft.Icons.DOWNLOAD, gold=True, disabled=True)
+        self.import_expediente = ui.button("Cargar expediente", self.pick_expediente, icon=ft.Icons.UPLOAD_FILE)
+        self.clear = ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, tooltip="Limpiar expediente",
+                                  on_click=self.clear_all, visible=False)
+        self.download = ui.button("Descargar cédula", self.save, icon=ft.Icons.DOWNLOAD, gold=True, disabled=True)
+        self.loading = ft.ProgressRing(width=20, height=20, stroke_width=2, color=ui.BURGUNDY, visible=False)
         self.cargos_status = ft.Text("Completa los cargos públicos de los vínculos mediante Nómina APF.", size=11)
         self.cargos_lookup = ui.button("Consultar cargos en Nómina APF", self.lookup_cargos, icon=ft.Icons.SEARCH, disabled=True)
         self.cargos_review = ft.OutlinedButton(content="Revisar cargos", on_click=self.review_cargos, disabled=True)
@@ -90,10 +101,15 @@ class CedulaPanel:
                                     self.meta_warnings], spacing=8, visible=False)
         self.metadata = ft.Column([self.meta_body], expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, visible=False)
         self.form = ft.Column([
-            ft.Row([self.import_eval, self.eval_name, self.import_template, self.template_name]),
-            ft.Row([self.import_hdg, self.hdg_name, self.import_rce, self.rce_name]),
-            ft.Row([self.clear, self.download], wrap=True),
-            self.status, self.photo_status, self.template_note, self.template_confirm, self.photo_confirm,
+            ft.Container(ft.Column([
+                ft.Row([self.import_expediente, self.loading, self.status, self.clear, self.download],
+                       spacing=7, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                self.file_summary,
+                ft.Row([v[0] for v in self.file_cards.values()], spacing=8),
+                self.file_errors,
+            ], spacing=7), bgcolor=ui.WHITE, padding=10, border_radius=7,
+                border=ft.Border.all(1, "#E5E0DE")),
+            self.photo_status, self.template_note, self.template_confirm, self.photo_confirm,
             self.preview], expand=True, scroll=ft.ScrollMode.AUTO, spacing=7)
         async def change(e):
             self.form.visible = self.tabs.selected_index == 0
@@ -102,22 +118,44 @@ class CedulaPanel:
         self.tabs = ft.Tabs(length=2, selected_index=0, on_change=change,
             content=ft.TabBar(tabs=[ft.Tab(label=t, height=32) for t in ("Llenar formato", "Metadatos")],
                 label_text_style=ft.TextStyle(size=11, weight=ft.FontWeight.W_600),
-                unselected_label_text_style=ft.TextStyle(size=11), indicator_color=ui.GREEN, label_color=ui.GREEN))
+                unselected_label_text_style=ft.TextStyle(size=11), indicator_color=ui.BURGUNDY, label_color=ui.BURGUNDY))
         self.control = ft.Column([self.tabs, self.form, self.metadata], expand=True, spacing=3)
 
     def _controls(self):
-        self.import_eval.disabled = self.import_template.disabled = self.clear.disabled = self.busy
-        self.import_hdg.disabled = self.import_rce.disabled = self.busy or not self.evaluation
+        self.import_expediente.disabled = self.clear.disabled = self.busy
+        ui.paint_button(self.import_expediente, enabled=not self.busy)
+        self.clear.visible = bool(self.doc_paths)
+        self.loading.visible = self.busy
+        self.photo_status.visible = self.evaluation is not None
         self.photo_confirm.disabled = self.busy
         self.form_section.disabled = self.meta_section.disabled = self.busy
         self.template_confirm.disabled = self.busy
         self.cargos_lookup.disabled = self.busy or not self.evaluation or not plan_vinculos(self.evaluation)
+        ui.paint_button(self.cargos_lookup, enabled=not self.cargos_lookup.disabled)
         self.cargos_review.disabled = self.busy or not self.cargos_revision
         self.cargos_review.visible = bool(self.cargos_revision)
         self.cargos_stop.visible = self.nomina_busy
         self.cargos_stop.disabled = self.nomina_cancelar.is_set()
-        self.download.disabled = (self.busy or not self.evaluation or not self.template
-            or (bool(self.template_warnings) and not self.template_confirm.value))
+        present = {"evaluation": self.evaluation, "template": self.template, "hdg": self.hdg, "rce": self.rce}
+        missing = [TIPOS[k] for k, v in present.items() if v is None]
+        for k,(card,icon,state,filename) in self.file_cards.items():
+            loaded = present[k] is not None
+            verified = loaded and (self.evaluation is not None or k == "template")
+            icon.name = ft.Icons.CHECK_CIRCLE_OUTLINE if verified else ft.Icons.PENDING_OUTLINED
+            icon.color = state.color = ui.GREEN if verified else ui.GOLD
+            state.value = "Validado" if verified else "Recibido; falta CSE" if loaded else "Pendiente"
+            filename.value = self.doc_paths[k].name if loaded and k in self.doc_paths else "Sin archivo"
+            filename.tooltip = filename.value
+            card.bgcolor = ui.GREEN_LIGHT if verified else ui.GOLD_LIGHT
+        self.file_summary.value = f"{4-len(missing)} de 4 documentos" + (
+            " · Faltan: " + ", ".join(missing) if missing else " · Expediente completo")
+        self.file_errors.value = "\n".join(self.load_errors)
+        self.file_errors.visible = bool(self.load_errors)
+        self.download.disabled = bool(self.busy or missing or
+            (self.template_warnings and not self.template_confirm.value))
+        ui.paint_button(self.download, enabled=not self.download.disabled, gold=True)
+        self.download.tooltip = ("Carga los cuatro documentos y confirma las advertencias de la plantilla."
+                                 if self.download.disabled else "Guardar una copia de la cédula")
         self.page.update()
 
     def _datos(self):
@@ -190,112 +228,103 @@ class CedulaPanel:
             self.form_section.options = self.meta_section.options = []
         self._controls()
 
-    async def _path(self, extensions):
-        files = await ft.FilePicker().pick_files(allow_multiple=False,
-            file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=extensions)
-        return Path(files[0].path) if files and files[0].path else None
-
     def _reset_documents(self):
         self.hdg = self.rce = None
-        self.hdg_name.value = "Sin HDG"
-        self.rce_name.value = "Sin RCE"
+        self.doc_paths.pop("hdg", None)
+        self.doc_paths.pop("rce", None)
 
-    async def pick_hdg(self, e):
-        await self._pick_pdf("hdg", leer_hdg)
-
-    async def pick_rce(self, e):
-        await self._pick_pdf("rce", leer_rce)
-
-    async def _pick_pdf(self, kind, reader):
-        if self.busy or not self.evaluation:
-            return
-        self.busy = True
-        self._controls()
-        try:
-            path = await self._path(["pdf"])
-            if path is None:
-                return
-            self.status.value = f"Leyendo {kind.upper()} localmente…"
-            self._controls()
-            document = await asyncio.to_thread(reader, path)
-            # Validar identidad y conciliación antes de sustituir una fuente.
-            conciliar(self.evaluation, document if kind == "hdg" else self.hdg,
-                      document if kind == "rce" else self.rce)
-            setattr(self, kind, document)
-            getattr(self, kind+"_name").value = path.name
-            self.status.value = f"{kind.upper()} procesado. Revisa los datos conciliados y avisos en Metadatos."
-        except Exception as exc:
-            self.status.value = str(exc) if isinstance(exc, ValueError) else f"No se pudo leer {kind.upper()}. Revisa los requisitos locales de OCR y el formato."
-        finally:
-            self.busy = False
-            self.render()
-
-    async def pick_evaluation(self, e):
+    async def pick_expediente(self, e):
         if self.busy:
             return
         self.busy = True
         self._controls()
         try:
-            path = await self._path(["xlsm", "xlsx"])
+            files = await ft.FilePicker().pick_files(dialog_title="Selecciona los documentos del expediente",
+                allow_multiple=True, file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["pdf", "xlsx", "xlsm"])
+            paths = [f.path for f in (files or []) if f.path]
         except Exception:
-            path = None
-            self.status.value = "No fue posible seleccionar el archivo."
-        if path is None:
-            self.busy = False
-            self._controls()
-            return
-        # Nunca mezclar datos de dos expedientes, ni conservar una foto anterior.
-        self.evaluation = self.photo = self.match = None
-        self._reset_documents()
-        self.reset_cargos()
-        self.form_section.value = "Vínculos"
-        self.meta_section.value = "Identificación"
-        self.evaluation_path = None
-        self.photo_confirm.value = self.photo_confirm.visible = False
-        self.eval_name.value = path.name
-        self.photo_status.value = "Sin fotografía"
-        self.status.value = "Extrayendo metadatos localmente…"
-        self.render()
-        try:
-            self.evaluation = await asyncio.to_thread(extraer, path)
-            self.evaluation_path = path
-            self.status.value = "Evaluación extraída. Revisa los metadatos y el formato."
-            self.render()
-            await self._fetch()
-        except Exception as exc:
-            self.status.value = str(exc) if isinstance(exc, ValueError) else "No se pudo leer la evaluación."
+            paths = []
+            self.status.value = "No fue posible seleccionar los archivos."
         finally:
             self.busy = False
-            self.render()
+            self._controls()
+        if paths:
+            await self.load_paths(paths)
 
-    async def pick_template(self, e):
-        if self.busy:
+    async def load_paths(self, paths):
+        """Ruta común del selector múltiple y la zona de arrastre nativa."""
+        if self.busy or not paths:
             return
         self.busy = True
+        self.tabs.selected_index = 0
+        self.form.visible, self.metadata.visible = True, False
+        self.load_errors = []
+        self.status.value = "Identificando y leyendo documentos localmente…"
         self._controls()
         try:
-            path = await self._path(["xlsx"])
+            docs, errors = await asyncio.to_thread(clasificar_lote, paths)
+            self.load_errors = errors
+            new_eval = docs.get("evaluation")
+            if new_eval:
+                # Una CSE nueva nunca hereda los documentos ni la foto de otra.
+                if self.evaluation is not None:
+                    self._reset_documents()
+                self.evaluation = new_eval.datos
+                self.evaluation_path = new_eval.ruta
+                self.doc_paths["evaluation"] = new_eval.ruta
+                self.photo = self.match = None
+                self.photo_confirm.value = self.photo_confirm.visible = False
+                self.photo_status.value = ""
+                self.reset_cargos()
+                self.form_section.value, self.meta_section.value = "Vínculos", "Identificación"
+            if "template" in docs:
+                d = docs["template"]
+                self.template = d.ruta
+                self.doc_paths["template"] = d.ruta
+                self.template_warnings = d.datos
+                self.template_note.value = "\n".join(d.datos)
+                self.template_confirm.value = False
+                self.template_confirm.visible = bool(d.datos)
+            # Resolver HDG antes del RCE, independientemente del orden de selección.
+            # Cuando aún no hay CSE, se retienen como pendientes y no se exportan.
+            for kind in ("hdg", "rce"):
+                d = docs.get(kind)
+                old = getattr(self, kind)
+                candidate = d.datos if d else old
+                if candidate is None:
+                    continue
+                path = d.ruta if d else self.doc_paths.get(kind)
+                if self.evaluation is not None:
+                    try:
+                        verificar_complemento(self.evaluation, kind, candidate,
+                            hdg=self.hdg if kind == "rce" else None,
+                            rce=self.rce if kind == "hdg" and "rce" not in docs and not new_eval else None)
+                    except ValueError as exc:
+                        self.load_errors.append(f"{path.name if path else TIPOS[kind]}: {exc}")
+                        # Conservar un documento anterior sólo si vuelve a superar
+                        # la comprobación con el expediente actual.
+                        candidate = None
+                        if old is not None and d and not new_eval:
+                            try:
+                                verificar_complemento(self.evaluation, kind, old,
+                                    hdg=self.hdg if kind == "rce" else None,
+                                    rce=self.rce if kind == "hdg" else None)
+                                candidate, path = old, self.doc_paths.get(kind)
+                            except ValueError:
+                                pass
+                setattr(self, kind, candidate)
+                if candidate is None:
+                    self.doc_paths.pop(kind, None)
+                elif path:
+                    self.doc_paths[kind] = path
+            self.status.value = ("Documentos procesados. Revisa las incidencias." if self.load_errors
+                                 else "Documentos identificados y procesados correctamente.")
+            if new_eval:
+                self.render()
+                await self._fetch()
         except Exception:
-            path = None
-            self.status.value = "No fue posible seleccionar el archivo."
-        if path is None:
-            self.busy = False
-            self._controls()
-            return
-        self.template = None
-        self.template_warnings = []
-        self.template_confirm.value = self.template_confirm.visible = False
-        self.template_note.value = ""
-        self.template_name.value = path.name
-        self._controls()
-        try:
-            self.template_warnings = await asyncio.to_thread(validar_plantilla, path)
-            self.template = path
-            self.template_note.value = "\n".join(self.template_warnings)
-            self.template_confirm.visible = bool(self.template_warnings)
-            self.status.value = "Formato validado."
-        except Exception as exc:
-            self.status.value = str(exc) if isinstance(exc, ValueError) else "No se pudo leer la plantilla."
+            self.status.value = "No se pudo completar la carga. Revisa los archivos y vuelve a intentarlo."
         finally:
             self.busy = False
             self.render()
@@ -344,7 +373,7 @@ class CedulaPanel:
                 return
             await self._fetch_cargos()
         self.page.show_dialog(ft.AlertDialog(
-            modal=True, title=ft.Text("Consultar vínculos en Nómina APF"),
+            modal=True, title=ui.dialog_heading("Consultar vínculos en Nómina APF", ft.Icons.SEARCH),
             content=ft.Text(f"Se consultarán {len(plan)} nombres distintos en el portal público. "
                 "No se envían relaciones familiares, teléfonos, edades ni el archivo Excel. "
                 "Revisa las coincidencias antes de incorporarlas a la cédula.", size=12),
@@ -463,7 +492,7 @@ class CedulaPanel:
             self.cargos_status.value = f"{len(self.cargos)} vínculos con cargo incorporado desde Nómina APF."
             self.render()
         self.page.show_dialog(ft.AlertDialog(
-            modal=True, title=ft.Text("Revisar cargos públicos de los vínculos"),
+            modal=True, title=ui.dialog_heading("Revisar cargos públicos de los vínculos"),
             content=ft.Column([
                 ft.Text("Confirma que corresponden a la persona. Nómina APF muestra puestos publicados; "
                         "no certifica identidad ni vigencia. Los candidatos únicos con nombre en el mismo orden están preseleccionados. "
@@ -476,14 +505,17 @@ class CedulaPanel:
     async def clear_all(self, e):
         if self.busy:
             return
-        self.evaluation = self.evaluation_path = self.photo = self.match = None
+        self.evaluation = self.evaluation_path = self.photo = self.match = self.template = None
         self._reset_documents()
+        self.doc_paths.clear()
+        self.load_errors.clear()
+        self.template_warnings = []
+        self.template_note.value = ""
+        self.template_confirm.value = self.template_confirm.visible = False
         self.reset_cargos()
         self.photo_confirm.value = self.photo_confirm.visible = False
-        self.template_confirm.value = False
-        self.eval_name.value = "Sin evaluación"
-        self.status.value = "Expediente eliminado de la sesión. La plantilla permanece cargada."
-        self.photo_status.value = "Sin fotografía"
+        self.status.value = "Selecciona o arrastra los archivos del expediente."
+        self.photo_status.value = ""
         self.render()
 
     async def save(self, e):
@@ -504,10 +536,10 @@ class CedulaPanel:
         dst = Path(path)
         if dst.suffix.lower() != ".xlsx":
             dst = dst.with_suffix(".xlsx")
-        if dst.resolve() == self.evaluation_path.resolve():
+        if any(dst.resolve() == p.resolve() for p in self.doc_paths.values()) or (self.evaluation_path and dst.resolve() == self.evaluation_path.resolve()):
             self.busy = False
             self._controls()
-            ui.notice(self.page, "Exportación", "No puedes sobrescribir la evaluación.")
+            ui.notice(self.page, "Exportación", "No puedes sobrescribir un archivo del expediente.")
             return
         self.busy = True
         self.status.value = "Generando una copia del formato…"

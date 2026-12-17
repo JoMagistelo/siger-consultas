@@ -94,7 +94,7 @@ class RpcView:
         self.modal_height = min(620, max(220, alto - 180))
         self.body = ft.Column([], width=self.modal_width, height=self.modal_height, spacing=7)
         self.dialog = ft.AlertDialog(modal=True,
-                                     title=ft.Text("Detalles del registro", size=15, weight=ft.FontWeight.BOLD),
+                                     title=ui.dialog_heading("Detalles del registro"),
                                      content=self.body, actions=[])
         self.render("empresas")
         self.page.show_dialog(self.dialog)
@@ -376,8 +376,8 @@ class RpcView:
             items.append(ft.Container(
                 ft.Row([ui.cell(empresa["fme"], 90), ui.cell(empresa["razon"], 340),
                         ui.cell(empresa["oficina"], 150), self.celda_disponibilidad(ficha)], spacing=0),
-                bgcolor=ui.GREEN_LIGHT if selected else ui.CREAM if len(items) % 2 else ui.WHITE,
-                border=ft.Border.all(1, ui.GREEN) if selected else None,
+                bgcolor=ui.BURGUNDY_LIGHT if selected else ui.CREAM if len(items) % 2 else ui.WHITE,
+                border=ft.Border.all(1, ui.BURGUNDY) if selected else None,
                 on_click=partial(self.choose, empresa), padding=2, border_radius=4))
         self.rows.controls = items or [ft.Text("Sin coincidencias para mostrar.", size=11)]
 
@@ -430,7 +430,7 @@ class RpcView:
                            size=11), ft.Divider()]
         actions = [ui.button("Cancelar" if self.busy else "Cerrar", self.close)]
         if view == "espera":
-            content.extend([ft.ProgressBar(color=ui.GREEN), ft.Text(message, size=12),
+            content.extend([ft.ProgressBar(color=ui.BURGUNDY), ft.Text(message, size=12),
                             ft.Text("No manipules la pestaña de SIGER mientras se recuperan los datos.", size=10)])
         elif view == "error":
             content.append(ft.Text(message, size=12, color=ui.DANGER, selectable=True))
@@ -496,7 +496,7 @@ class RpcView:
             if self.ficha.get("socios_estado") in ("INCOMPLETA", "ERROR", "CARGANDO") and not self.panel.running and not self.busy and self.panel.connected:
                 actions.insert(0, ft.OutlinedButton(content="Reintentar ficha", on_click=self.retry_company))
             if self.busy or (self.panel.running and self.ficha.get("socios_estado") == "CARGANDO"):
-                content.append(ft.ProgressBar(color=ui.GREEN))
+                content.append(ft.ProgressBar(color=ui.BURGUNDY))
             if self.ficha.get("aviso_regreso"):
                 content.append(ft.Text(self.ficha["aviso_regreso"], size=10, color=ui.DANGER))
             actions.insert(0, ft.OutlinedButton(content="Regresar", on_click=self.back, disabled=self.busy))

@@ -16,6 +16,7 @@ from nomina import Resultado, ejecutar_lote, exportar_nomina, normalizar, prepar
 import dgec_ui as ui
 from rpc_view import RpcView
 from cedula_ui import CedulaPanel
+from windows_expediente_drop import WindowsExpedienteDropZone, DROP_HEIGHT_DIP, DROP_MARGIN_DIP, expediente_drop_paths
 from cedula import plan_vinculos, vinculos_origen, texto
 
 PAGE_SIZE = 80
@@ -75,7 +76,7 @@ class Panel:
         self.batch_total = self.batch_done = 0
         self.status = ft.Text("Listo.", size=10, color=ft.Colors.ON_SURFACE_VARIANT, expand=True)
         self.clock = ft.Text("00:00", size=11, weight=ft.FontWeight.BOLD)
-        self.progress = ft.ProgressBar(value=0, color=ui.GREEN, bgcolor=ui.GREEN_LIGHT, bar_height=5)
+        self.progress = ft.ProgressBar(value=0, color=ui.BURGUNDY, bgcolor=ui.BURGUNDY_LIGHT, bar_height=5)
         self.values = [ft.Text("0", size=19, weight=ft.FontWeight.BOLD, color=ui.GREEN_DARK)
                        for _ in range(5)]
         self.values[3].color = ui.DANGER
@@ -138,7 +139,7 @@ class Panel:
         self.next.disabled = self.offset + PAGE_SIZE >= count
         self.export.disabled = not n or self.running
         self.export.bgcolor = "#E5E5E5" if self.export.disabled else ui.GOLD
-        self.export.color = "#777777" if self.export.disabled else ui.WHITE
+        self.export.color = "#777777" if self.export.disabled else ui.BURGUNDY_DARK
         self.progress.value = self.batch_done / self.batch_total if self.batch_total else 0
         self.clock.value = elapsed(self.started, self.finished)
         if update:
@@ -184,7 +185,7 @@ class Panel:
     def set_busy(self, busy):
         self.input.disabled = busy
         self.start.disabled = busy
-        self.start.bgcolor = "#E5E5E5" if busy else ui.GREEN
+        self.start.bgcolor = "#E5E5E5" if busy else ui.BURGUNDY
         self.start.color = "#777777" if busy else ui.WHITE
         self.stop.disabled = not busy
         self.export.disabled = busy or not self.records
@@ -331,7 +332,7 @@ class SigerPanel(Panel):
             self.refresh()
         text.on_submit = save
         self.page.show_dialog(ft.AlertDialog(
-            modal=True, title=ft.Text("Editar criterio de búsqueda", size=14),
+            modal=True, title=ui.dialog_heading("Editar criterio de búsqueda", ft.Icons.EDIT),
             content=ft.Column([selector, text], tight=True, width=400),
             actions=[ft.TextButton(content="Cancelar", on_click=lambda e: self.page.pop_dialog()),
                      ui.button("Guardar", save)]))
@@ -342,7 +343,7 @@ class SigerPanel(Panel):
         self.vinculos.disabled = busy
         self.extraccion.disabled = busy
         self.connect.disabled = busy
-        self.connect.bgcolor = "#E5E5E5" if busy else ui.GREEN
+        self.connect.bgcolor = "#E5E5E5" if busy else ui.BURGUNDY
         self.connect.color = "#777777" if busy else ui.WHITE
 
     async def start_serial(self, e):
@@ -506,7 +507,7 @@ class NominaPanel(Panel):
                  ui.cell(r.total, 65), ui.cell(r.observacion, 365)]
         row = ft.Container(ft.Row(cells, spacing=0), border_radius=3,
                            bgcolor=ui.status_background(r.estado, i),
-                           border=ft.Border.all(1, ui.GREEN) if i == self.selected else None)
+                           border=ft.Border.all(1, ui.BURGUNDY) if i == self.selected else None)
         return ft.GestureDetector(content=row, on_tap=partial(self.select, i),
                                   on_double_tap=partial(self.open_details, i))
 
@@ -577,7 +578,7 @@ class NominaPanel(Panel):
             ft.Text(f"Bruto mensual: {money(d['sueldoBruto'])} | Neto estimado: {money(d['sueldoNeto'])}", size=11),
         ], spacing=3), bgcolor=ui.CREAM, border_radius=6, padding=8) for d in r.detalles]
         self.page.show_dialog(ft.AlertDialog(
-            modal=True, title=ft.Text(f"{r.consulta} · {r.total} coincidencias", size=14),
+            modal=True, title=ui.dialog_heading(f"{r.consulta} · {r.total} coincidencias"),
             content=ft.Column([
                 ft.Text("Coincidencias por nombre; verifica identidad y posibles homónimos.", size=10),
                 ft.ListView(controls=entries, expand=True, spacing=5),
@@ -653,7 +654,7 @@ def build_workspace(page, worker_class):
             content=ft.TabBar(tabs=[ft.Tab(label=t, height=32) for t in labels],
                 label_text_style=ft.TextStyle(size=11, weight=ft.FontWeight.W_600),
                 unselected_label_text_style=ft.TextStyle(size=11),
-                indicator_color=ui.GREEN, label_color=ui.GREEN))
+                indicator_color=ui.BURGUNDY, label_color=ui.BURGUNDY))
 
     async def change_track(e):
         for i, panel in enumerate(panels):
@@ -670,14 +671,14 @@ def build_workspace(page, worker_class):
         cedula.control.visible = index == 0
         track.visible = index == 1
         for i, button in enumerate(module_buttons):
-            button.bgcolor = ui.GREEN if i == index else ui.WHITE
-            button.color = ui.WHITE if i == index else ui.GREEN_DARK
+            button.bgcolor = ui.BURGUNDY if i == index else ui.WHITE
+            button.color = ui.WHITE if i == index else ui.BURGUNDY_DARK
         page.update()
 
     module_buttons = [
-        ft.FilledButton(content=label, icon=icon, height=42, width=182,
-            bgcolor=ui.GREEN if i == 0 else ui.WHITE,
-            color=ui.WHITE if i == 0 else ui.GREEN_DARK,
+        ft.FilledButton(content=label, icon=icon, height=36, width=164, elevation=0,
+            bgcolor=ui.BURGUNDY if i == 0 else ui.WHITE,
+            color=ui.WHITE if i == 0 else ui.BURGUNDY_DARK,
             style=ft.ButtonStyle(text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_600)),
             on_click=partial(change_main, i))
         for i, (label, icon) in enumerate((
@@ -686,8 +687,8 @@ def build_workspace(page, worker_class):
         ))
     ]
     navigation = ft.Container(
-        ft.Row(module_buttons, spacing=8),
-        bgcolor=ui.GREEN_LIGHT, border_radius=8,
+        ft.Row(module_buttons, spacing=8, alignment=ft.MainAxisAlignment.END),
+        bgcolor=ui.BURGUNDY_LIGHT, border_radius=8,
         padding=ft.Padding.symmetric(horizontal=8, vertical=6))
     return ft.Column([navigation, cedula.control, track], expand=True, spacing=6), siger, nomina
 
@@ -696,6 +697,11 @@ def main(page, worker_class):
     ui.configure(page)
     workspace, siger, nomina = build_workspace(page, worker_class)
     closing = False
+    drop_queue = queue.Queue()
+    drop_footer = ft.Container(height=DROP_HEIGHT_DIP, visible=False)
+    drop_zone = WindowsExpedienteDropZone(page.title, lambda paths: drop_queue.put(("paths", paths)),
+                                         lambda error: drop_queue.put(("error", None)))
+    drop_task = None
 
     async def help_dialog(e):
         ui.notice(page, f"Ayuda · {ui.APP_TITLE}",
@@ -703,7 +709,7 @@ def main(page, worker_class):
                   "Esta herramienta facilita la consulta por persona o razón social y la exportación de resultados. "
                   "En RPC puedes buscar con un nombre o con nombre y apellido, sin completar los tres campos. "
                   "Para indicar apellidos compuestos o buscar solo por apellido usa Nombre(s) | Paterno | Materno. "
-                  "En Llenar cédula, carga la evaluación y el formato Excel; revisa sus datos y fotografía antes de exportar. "
+                  "En Llenar cédula, selecciona o arrastra la evaluación, el formato Excel, la HDG y el RCE. Se identifican automáticamente. Revisa los datos antes de exportar. "
                   "Usa Consultar cargos en Nómina APF para completar los vínculos y revisa las coincidencias antes de aplicarlas. "
                   "Conecta Chrome e inicia sesión manualmente para RPC. Nómina APF funciona de forma independiente. "
                   "Pulsa las tarjetas para filtrar, el lápiz para editar y haz doble clic para ver detalles. "
@@ -712,6 +718,7 @@ def main(page, worker_class):
     async def close():
         nonlocal closing
         closing = True
+        drop_zone.close()
         siger.motor.cancelar.set()
         nomina.cancelar.set()
         siger.cedula.nomina_cancelar.set()
@@ -727,7 +734,7 @@ def main(page, worker_class):
                 page.pop_dialog()
                 await close()
             page.show_dialog(ft.AlertDialog(
-                modal=True, title=ft.Text("Consultas en proceso"),
+                modal=True, title=ui.dialog_heading("Consultas en proceso"),
                 content=ft.Text("¿Detener y cerrar? Los resultados que no hayas exportado se perderán."),
                 actions=[ft.TextButton(content="Continuar", on_click=lambda e: page.pop_dialog()),
                          ui.button("Detener y cerrar", confirm)]))
@@ -735,7 +742,35 @@ def main(page, worker_class):
             await close()
 
     async def poller():
+        nonlocal drop_task
         while not closing:
+            # La ventana nativa no toca controles Flet desde su hilo.
+            cedula = siger.cedula
+            active = bool(cedula.control.visible is not False)
+            drop_zone.visible = active
+            drop_zone.enabled = not cedula.busy
+            footer_visible = bool(active and drop_zone.ready and not drop_zone.error)
+            drop_dirty = drop_footer.visible != footer_visible
+            drop_footer.visible = footer_visible
+            paths = []
+            while True:
+                try:
+                    kind, payload = drop_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if kind == "paths":
+                    paths.extend(payload)
+                else:
+                    if not cedula.busy:
+                        cedula.status.value = "Zona de arrastre no disponible; utiliza Cargar expediente."
+                    drop_dirty = True
+            if paths and active and not cedula.busy and (drop_task is None or drop_task.done()):
+                accepted = expediente_drop_paths(paths)
+                if accepted:
+                    drop_task = asyncio.create_task(cedula.load_paths(accepted))
+                else:
+                    cedula.status.value = "Arrastra archivos PDF, XLSX o XLSM."
+                    drop_dirty = True
             changed_s = siger.drain()
             changed_n = nomina.drain()
             for panel in (siger, nomina):
@@ -744,16 +779,22 @@ def main(page, worker_class):
                     if panel.clock.value != new:
                         panel.clock.value = new
                         changed_s = True
-            if changed_s or changed_n:
+            if changed_s or changed_n or drop_dirty:
                 page.update()
             await asyncio.sleep(0.15)
 
     page.window.on_event = close_window
-    page.add(ft.Column([*ui.header(ui.APP_TITLE, help_dialog), workspace], spacing=3, expand=True))
+    layout = ft.Column([
+        ft.Container(ft.Column([*ui.header(ui.APP_TITLE, help_dialog), workspace], spacing=3, expand=True),
+                     padding=ft.Padding.symmetric(horizontal=4), expand=True),
+        drop_footer,
+    ], spacing=3, expand=True)
+    page.add(ft.Container(layout, padding=DROP_MARGIN_DIP, expand=True))
     siger.refresh(update=False)
     nomina.refresh(update=False)
     page.update()
     page.run_task(poller)
+    drop_zone.start()
 
 
 def run(worker_class):
