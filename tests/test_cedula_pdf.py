@@ -6,7 +6,7 @@ import unittest
 from openpyxl import load_workbook
 from openpyxl.worksheet.table import Table
 from cedula import Evaluacion, mapear, exportar, revisar_resultado_vinculo
-from cedula_pdf import HDG, RCE, Credito, conciliar, parse_hdg, civil, _summary, _details
+from cedula_pdf import HDG, RCE, Credito, conciliar, parse_hdg, civil, _summary, _details, leer_rce
 from nomina import Resultado
 from test_cedula import plantilla_sintetica
 
@@ -72,6 +72,79 @@ Nivel jerárquico""")
                 (134,188,"ENE-23"),(158,188,"NOV-26"),(316,188,"1,000"),(213,188,"MX")]
         c=_details(detail,summary)["00001111"]
         self.assertEqual((c.apertura,c.saldo,c.activo),("01/2023",1000,True))
+
+    def test_rce_pdf_margenes_distintos_y_cuenta_partida(self):
+        import fitz
+        from expediente import identificar, verificar_complemento
+        # Regresión de dos geometrías, generadas con datos ficticios.
+        for width, height, bank_x, acc_x, open_x, balance_x, status_x in (
+                (612, 792, 48, 201, 134, 318, 400),
+                (800, 1100, 32, 194, 122, 310, 406)):
+            with self.subTest(width=width), TemporaryDirectory() as tmp:
+                p = Path(tmp)/"reporte.pdf"
+                doc = fitz.open()
+                scale = width / 612
+                def put(page, x, y, value):
+                    page.insert_text((x*scale, y*scale), value, fontsize=7*scale)
+                page = doc.new_page(width=width, height=height)
+                put(page, 15, 20, "REPORTE DE CRÉDITO ESPECIAL")
+                put(page, 15, 35, "Nombre: Persona Ejemplo Prueba")
+                put(page, 15, 70, "RESUMEN DE CRÉDITOS")
+                for i, (account, status) in enumerate((("00001111", "ACTIVO"), ("ABCD1234XY", "CERRADO"))):
+                    y = 100 + i * 50
+                    put(page, bank_x, y, "BANCO FICTICIO")
+                    put(page, acc_x, y, account[:8])
+                    if len(account)>8:
+                        put(page, acc_x, y+8, account[8:])
+                        put(page, bank_x-15, y+16, "2.")
+                    put(page, 290, y, "TARJETA DE CRÉDITO")
+                    put(page, status_x, y, status)
+                    put(page, bank_x, y+20, "Actualizado:")
+                    put(page, acc_x, y+20, "Saldo actual:")
+                page = doc.new_page(width=width, height=height)
+                put(page, 15, 30, "DETALLE DE CRÉDITOS")
+                put(page, open_x, 65, "Apertura")
+                put(page, 208, 65, "Moneda")
+                put(page, balance_x, 65, "Saldo")
+                for i, account in enumerate(("00001111", "ABCD1234XY")):
+                    y = 100 + i * 80
+                    put(page, bank_x, y, "BANCO FICTICIO")
+                    put(page, bank_x, y+7, account)
+                    put(page, bank_x, y+14, "TARJETA DE CRÉDITO")
+                    put(page, open_x, y+14, "ENE-23")
+                    put(page, open_x+26, y+14, "NOV-26")
+                    put(page, 213, y+14, "MX")
+                    put(page, balance_x, y+14, "1,000" if not i else "0")
+                doc.save(p)
+                doc.close()
+                report = leer_rce(p)
+                self.assertEqual(len(report.creditos), 2)
+                self.assertEqual(report.creditos[1].cuenta, "ABCD1234XY")
+                self.assertEqual(report.creditos[1].banco, "BANCO FICTICIO")
+                self.assertEqual([(c.activo,c.apertura,c.saldo,c.moneda) for c in report.creditos],
+                    [(True,"01/2023",1000,"MX"),(False,"01/2023",0,"MX")])
+                self.assertFalse(report.avisos)
+                identified = identificar(p)
+                self.assertEqual(identified.tipo, "rce")
+                verificar_complemento(self.ev, "rce", identified.datos)
+                rows = mapear(conciliar(self.ev,rce=identified.datos))["Cuentas Bancarias"]
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(rows[-1]["Ultimos 4 digitos"], "1111")
+
+    def test_resumen_parcial_no_se_valida(self):
+        rows = [(32,100,"BANCO FICTICIO"),(194,100,"12345678"),
+                (290,100,"TARJETA DE CRÉDITO"),(406,100,"ACTIVO"),
+                (32,160,"BANCO FICTICIO"),(406,160,"ACTIVO")]
+        with self.assertRaisesRegex(ValueError, "fila del resumen"):
+            _summary(rows)
+
+    def test_declaracion_incompleta_no_afirma_omision(self):
+        self.ev.avisos.append("Pasivos financieros: 2 declarados y 1 registros con datos.")
+        report = RCE([Credito("BANCO FICTICIO","98765432","TARJETA DE CRÉDITO",True,
+                             "03/2023",100,moneda="MX")])
+        note = mapear(conciliar(self.ev,rce=report))["Cuentas Bancarias"][-1]["Observacion"]
+        self.assertIn("declaración de pasivos está incompleta", note)
+        self.assertNotIn("No reportado", note)
 
     def test_rechazo_expediente_distinto(self):
         with self.assertRaises(ValueError):

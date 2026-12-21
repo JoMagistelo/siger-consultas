@@ -139,6 +139,26 @@ class TestMigration(unittest.TestCase):
         self.assertTrue(panel.download.disabled)
         self.assertIn("0 de 4",panel.file_summary.value)
 
+    def test_cedula_muestra_aviso_de_cse_incompleta_sin_ocultar_documento(self):
+        from cedula_pdf import HDG, RCE
+        from expediente import Documento
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel = siger.cedula
+        ev = Evaluacion(personales={"Nombre(s)":"Persona","Apellido Paterno":"Ejemplo","Apellido Materno":"Prueba"},
+                        avisos=["Pasivos financieros: 2 declarados y 0 registros con datos."])
+        with patch("cedula_ui.clasificar_lote", return_value=({
+                "evaluation":Documento("evaluation",Path("CSE.xlsx"),ev),
+                "hdg":Documento("hdg",Path("HDG.pdf"),HDG(datos=dict(ev.personales))),
+                "rce":Documento("rce",Path("RCE.pdf"),RCE(nombre="Persona Ejemplo Prueba")),
+                "template":Documento("template",Path("formato.xlsx"),[]),
+            }, [])), patch("cedula_ui.buscar_foto", return_value=(None,None,"Sin foto")):
+            asyncio.run(panel.load_paths(["CSE.xlsx","HDG.pdf","RCE.pdf","formato.xlsx"]))
+        self.assertIn("4 de 4", panel.file_summary.value)
+        self.assertEqual(panel.file_cards["evaluation"][2].value,"Validado con avisos")
+        self.assertEqual(panel.file_cards["rce"][2].value,"Validado")
+        self.assertIn("Pasivos financieros",panel.file_errors.value)
+        self.assertFalse(panel.download.disabled)
+
     def test_selector_multiple_y_arrastre_misma_ruta(self):
         from types import SimpleNamespace
         _, siger, _ = build_workspace(Mock(), FakeWorker)

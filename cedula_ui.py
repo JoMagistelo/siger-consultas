@@ -20,7 +20,7 @@ def _tabla(title, rows, headers=None):
     headers = list(headers or dict.fromkeys(k for row in rows for k in row))
     if not rows:
         return ft.Column([ft.Text(title, weight=ft.FontWeight.BOLD, size=12),
-                          ft.Text("Sin registros declarados", size=11)], spacing=3)
+                          ft.Text("Sin registros disponibles", size=11)], spacing=3)
     widths = [max(115, min(310, 7*max(len(h), *(len(texto_campo(h, r.get(h))) for r in rows))+24))
               for h in headers]
     def cell(value, width, header=False, money=False):
@@ -141,16 +141,20 @@ class CedulaPanel:
         for k,(card,icon,state,filename) in self.file_cards.items():
             loaded = present[k] is not None
             verified = loaded and (self.evaluation is not None or k == "template")
-            icon.name = ft.Icons.CHECK_CIRCLE_OUTLINE if verified else ft.Icons.PENDING_OUTLINED
-            icon.color = state.color = ui.GREEN if verified else ui.GOLD
-            state.value = "Validado" if verified else "Recibido; falta CSE" if loaded else "Pendiente"
+            warning = bool(getattr(present[k], "avisos", []))
+            icon.name = (ft.Icons.ERROR_OUTLINE if verified and warning else
+                         ft.Icons.CHECK_CIRCLE_OUTLINE if verified else ft.Icons.PENDING_OUTLINED)
+            icon.color = state.color = ui.GREEN if verified and not warning else ui.GOLD
+            state.value = ("Validado con avisos" if warning else "Validado") if verified else "Recibido; falta CSE" if loaded else "Pendiente"
             filename.value = self.doc_paths[k].name if loaded and k in self.doc_paths else "Sin archivo"
             filename.tooltip = filename.value
-            card.bgcolor = ui.GREEN_LIGHT if verified else ui.GOLD_LIGHT
+            card.bgcolor = ui.GREEN_LIGHT if verified and not warning else ui.GOLD_LIGHT
         self.file_summary.value = f"{4-len(missing)} de 4 documentos" + (
             " · Faltan: " + ", ".join(missing) if missing else " · Expediente completo")
-        self.file_errors.value = "\n".join(self.load_errors)
-        self.file_errors.visible = bool(self.load_errors)
+        warnings = list(dict.fromkeys(a for d in (self.evaluation, self.hdg, self.rce)
+                                      for a in getattr(d, "avisos", [])))
+        self.file_errors.value = "\n".join([*self.load_errors, *warnings])
+        self.file_errors.visible = bool(self.load_errors or warnings)
         self.download.disabled = bool(self.busy or missing or
             (self.template_warnings and not self.template_confirm.value))
         ui.paint_button(self.download, enabled=not self.download.disabled, gold=True)
@@ -319,6 +323,8 @@ class CedulaPanel:
                 elif path:
                     self.doc_paths[kind] = path
             self.status.value = ("Documentos procesados. Revisa las incidencias." if self.load_errors
+                                 else "Documentos procesados. Revisa los avisos."
+                                 if any(getattr(d, "avisos", []) for d in (self.evaluation,self.hdg,self.rce))
                                  else "Documentos identificados y procesados correctamente.")
             if new_eval:
                 self.render()

@@ -183,40 +183,87 @@ def _month(v):
 
 
 def _summary(lines):
+    """Read summary rows relative to their status, not a single page margin.
+
+    The number may wrap inside the account column. Stop at the update row,
+    never at the following credit or the payroll annotations.
+    """
     out = []
-    for x,y,status in lines:
-        if status not in ("ACTIVO", "CERRADO") or not 380 < x < 455:
+    for x, y, status in sorted(lines, key=lambda v: (v[1], v[0])):
+        status = normalizar(status)
+        if status not in ("activo", "cerrado") or not 380 < x < 455:
             continue
-        def col(a,b):
-            return " ".join(t for xx,yy,t in sorted(lines) if a<=xx<b and abs(yy-y)<3)
-        bank, account, kind = col(40,185), col(190,285), col(285,380)
-        if bank and account and kind and len(account)>=4:
-            out.append(Credito(bank, account, kind, status=="ACTIVO"))
+        end = min((yy for xx, yy, t in lines
+                   if y + 3 < yy < y + 35 and
+                   (normalizar(t).startswith("actualizado:") or
+                    normalizar(t).startswith("saldo actual:"))), default=y + 3)
+
+        def col(a, b, join=" "):
+            return join.join(t for xx, yy, t in sorted(lines, key=lambda v: (v[1], v[0]))
+                             if a <= xx < b and y - 4 < yy < end
+                             and not re.fullmatch(r"\d+\.", t))
+
+        bank = col(24, 185)
+        account = re.sub(r"\s+", "", col(185, 285, ""))
+        kind = col(285, 380)
+        if not bank or not kind or len(account) < 4:
+            # A partially parsed table is not a validated RCE.
+            raise ValueError("RCE: una fila del resumen está incompleta; revisa el PDF digital.")
+        out.append(Credito(bank, account, kind, status == "activo"))
     return out
 
 
 def _details(lines, summaries):
+    """Join full account identifiers and read the amount/opening columns.
+
+    Apertura is anchored to the local column header. The same report may
+    contain several repeated detail headers and separate credit sections.
+    """
     out = {}
     known = {c.cuenta: c for c in summaries}
-    for x,y,account in lines:
-        if not 40<=x<125 or account not in known:
+    # Do not accidentally join an ambiguous account from two issuers.
+    ambiguous = {c.cuenta for c in summaries
+                 if any(o.cuenta == c.cuenta and banco(o.banco) != banco(c.banco)
+                        for o in summaries)}
+    headers = sorted((yy, xx) for xx, yy, t in lines if normalizar(t) == "apertura")
+    for x, y, line in lines:
+        account = re.sub(r"\s+", "", line)
+        if not 24 <= x < 120 or account not in known or account in ambiguous:
             continue
-        previous = [(yy,t) for xx,yy,t in lines if 40<=xx<125 and 0<y-yy<15]
+        previous = [(yy, t) for xx, yy, t in lines if abs(xx-x) < 8 and 0 < y-yy < 15]
         if not previous or banco(max(previous)[1]) != banco(known[account].banco):
             continue
-        dates = [(abs(yy-y),yy,_month(t)) for xx,yy,t in lines if 126<=xx<155 and abs(yy-y)<25 and _month(t)]
+        # Some PDFs shift the opening column left; use its repeated header.
+        head = max(((yy, xx) for yy, xx in headers if yy < y), default=None)
+        opening_x = head[1] if head else 134
+        # Some PDF generators merge adjacent month cells into a single span.
+        def first_month(t):
+            m = re.match(r"([A-Z]{3}\s*-\s*\d{2})(?:\s|$)", t.upper())
+            return _month(m[1]) if m else ""
+        dates = [(yy, first_month(t)) for xx, yy, t in lines
+                 if abs(xx-opening_x) < 9 and y-2 <= yy < y+25 and first_month(t)]
         if not dates:
             continue
-        _, ry, opening = min(dates)
-        # Todas las cantidades de una fila comparten la ordenada de Apertura.
-        balances = [t for xx,yy,t in lines if 303<=xx<335 and abs(yy-ry)<2 and re.fullmatch(r"-?[\d,]+(?:\.\d+)?",t)]
-        money = float(balances[0].replace(",","")) if len(balances)==1 else None
-        currency = next((t for xx,yy,t in lines if 205<=xx<230 and abs(yy-ry)<2), "")
+        ry, opening = min(dates)
+        # Anchor the current balance and currency to the same row as Apertura.
+        balance_x = min((xx for xx, yy, t in lines
+                         if head and abs(yy-head[0]) < 4 and normalizar(t) == "saldo"),
+                        default=318)
+        currency_x = min((xx for xx, yy, t in lines
+                          if head and abs(yy-head[0]) < 4 and normalizar(t) == "moneda"),
+                         default=212)
+        balances = [t for xx, yy, t in lines if balance_x-13 <= xx < balance_x+13
+                    and abs(yy-ry)<2 and re.fullmatch(r"-?[\d,]+(?:\.\d+)?", t)]
+        money = float(balances[0].replace(",", "")) if len(balances) == 1 else None
+        currency = next((t for xx, yy, t in lines if abs(xx-currency_x)<15 and abs(yy-ry)<2
+                         and re.fullmatch(r"[A-Z]{2,3}", t)), "")
         # Reposición se determina por clave explícita en el bloque de la cuenta.
-        next_y = min((yy for xx,yy,t in lines if 40<=xx<125 and yy>y and t in known), default=y+180)
+        next_y = min((yy for xx, yy, t in lines if 24<=xx<120 and yy>y and
+                      re.sub(r"\s+", "", t) in known), default=y+180)
         repl = any(re.search(r"\bLS\s*=|EXTRAVIADA|ROBADA|REPOSICI[ÓO]N", t, re.I)
-                   for xx,yy,t in lines if xx>460 and ry<=yy<next_y-10)
-        out[account] = replace(known[account], apertura=opening, saldo=money, moneda=currency, reposicion=repl)
+                   for xx, yy, t in lines if xx>460 and ry<=yy<next_y-10)
+        out[account] = replace(known[account], apertura=opening, saldo=money,
+                               moneda=currency, reposicion=repl)
     return out
 
 
@@ -224,19 +271,26 @@ def leer_rce(path):
     with _pdf(path) as doc:
         lines = [_lines(p) for p in doc]
         plain = "\n".join(t for _,_,t in lines[0]) if lines else ""
-    if "REPORTE DE CRÉDITO ESPECIAL" not in plain:
+    if "reporte de credito especial" not in normalizar(plain):
         raise ValueError("No se reconoció el Reporte de Crédito Especial digital. No se inferirán pasivos de un formato no reconocido.")
     name = re.search(r"Nombre:\s*([^\n]+)", plain)
     rfc = re.search(r"\b"+RFC_RE+r"\b", plain)
-    summary = [c for page in lines if any("RESUMEN DE CRÉDITOS" in t for _,_,t in page) for c in _summary(page)]
+    summary = [c for page in lines if any("resumen de creditos" in normalizar(t) for _,_,t in page) for c in _summary(page)]
     if not summary:
         raise ValueError("No se pudo leer el resumen del RCE.")
     details = {}
     for page in lines:
-        if any("DETALLE DE CRÉDITOS" in t for _,_,t in page):
+        if any("detalle de creditos" in normalizar(t) for _,_,t in page):
             details.update(_details(page, summary))
-    records = [details.get(c.cuenta,c) for c in summary]
-    warnings = [f"RCE: {sum(c.activo and not c.apertura for c in records)} créditos activos sin apertura legible."] if any(c.activo and not c.apertura for c in records) else []
+    # Preserve each summary status and issuer, even if an account is repeated.
+    records = [replace(c, apertura=d.apertura, saldo=d.saldo, moneda=d.moneda,
+                       reposicion=d.reposicion)
+               if (d := details.get(c.cuenta)) is not None else c for c in summary]
+    warnings = []
+    for field, label in (("apertura", "apertura"), ("saldo", "saldo"), ("moneda", "moneda")):
+        missing = sum(c.activo and getattr(c, field) in (None, "") for c in records)
+        if missing:
+            warnings.append(f"RCE: {missing} créditos activos sin {label} legible.")
     return RCE(records, name[1] if name else "", rfc.group() if rfc else "", warnings)
 
 
@@ -302,6 +356,10 @@ def conciliar(evaluacion, hdg=None, rce=None):
             avisos.append("RCE: tarjetas activas del mismo banco y mes de apertura; verifica si son reposiciones o créditos distintos.")
         closed = [c for c in rce.creditos if not c.activo]
         rows = sec.setdefault("Pasivos financieros", [])
+        incomplete = any(a.startswith("Pasivos financieros:") for a in evaluacion.avisos)
+        declaration_note = ("No localizado en el detalle disponible de la evaluación socioeconómica; "
+                            "la declaración de pasivos está incompleta, verificar"
+                            if incomplete else "No reportado en la evaluación socioeconómica")
         sec["Créditos activos RCE"] = [{"Institución": c.banco, "Tipo": c.tipo, "Últimos 4 dígitos": _last4(c.cuenta), "Apertura": c.apertura, "Saldo final": c.saldo, "Moneda": c.moneda} for c in active]
         for c in active:
             exact = [r for r in rows if _same(r,c)]
@@ -325,5 +383,5 @@ def conciliar(evaluacion, hdg=None, rce=None):
                 # No deduplicar créditos activos distintos sólo por mes/banco.
                 rows.append({"Institución":c.banco,"Tipo":c.tipo.capitalize(),"Últimos 4 dígitos":_last4(c.cuenta),
                              "Saldo final":c.saldo if c.moneda in ("","MX","MXN") else None,
-                             "Observación":note+"; No reportado en la evaluación socioeconómica" + (f"; Moneda RCE: {c.moneda}" if c.moneda not in ("","MX","MXN") else "")})
+                             "Observación":note+"; "+declaration_note + (f"; Moneda RCE: {c.moneda}" if c.moneda not in ("","MX","MXN") else "")})
     return replace(evaluacion, personales=personal, secciones=sec, avisos=avisos)
