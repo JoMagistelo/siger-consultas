@@ -48,6 +48,12 @@ Nivel jerárquico""")
         self.assertIsNone(data.personales["Día de evaluación 1"])
         self.assertEqual(civil("Persona divorciada"),"Divorciado(a)")
 
+    def test_telefono_particular_sin_numero_es_ausencia_explicita(self):
+        h=parse_hdg("Tel. particular: Correo electrónico personal:\ns/n ejemplo@correo.test")
+        self.assertNotIn("teléfono de casa",h.datos)
+        self.assertNotIn("HDG: no se pudo verificar teléfono de casa.",h.avisos)
+        self.assertEqual(h.datos["correo personal"],"ejemplo@correo.test")
+
     def test_conciliacion_activos_cerrados_y_reposicion(self):
         report=RCE([Credito("BANORTE","00001111","TARJETA DE CRÉDITO",False,"01/2023",0,True),
                     Credito("BANORTE","00002222","TARJETA DE CRÉDITO",True,"01/2023",200),

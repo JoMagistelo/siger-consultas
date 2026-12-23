@@ -159,6 +159,83 @@ class TestMigration(unittest.TestCase):
         self.assertIn("Pasivos financieros",panel.file_errors.value)
         self.assertFalse(panel.download.disabled)
 
+    def test_cedula_reintenta_foto_con_nombre_corroborado_en_cargas_separadas(self):
+        from cedula_pdf import HDG, RCE
+        from expediente import Documento
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel = siger.cedula
+        ev = Evaluacion(personales={"Nombre(s)":"Prueba","Apellido Paterno":"Persona","Apellido Materno":"Ejemplo"})
+        h = HDG(datos={"Nombre(s)":"Persona","Apellido Paterno":"Ejemplo","Apellido Materno":"Prueba",
+                       "RFC":"EAPP000101ABC"})
+        r = RCE(nombre="Ejemplo Prueba Persona",rfc="EAPP000101ABC")
+        def load(docs):
+            with patch("cedula_ui.clasificar_lote",return_value=(docs,[])):
+                asyncio.run(panel.load_paths(["archivo"]))
+        with patch("cedula_ui.buscar_foto", return_value=(None,None,"Sin foto")) as lookup:
+            load({"evaluation":Documento("evaluation",Path("CSE.xlsx"),ev),
+                  "template":Documento("template",Path("formato.xlsx"),[]),
+                  "hdg":Documento("hdg",Path("datos.pdf"),h)})
+            self.assertTrue(panel.download.disabled)
+            self.assertIsNone(panel.hdg)
+            self.assertIsNotNone(panel.pending_hdg)
+            self.assertIn("falta corroborar",panel.file_cards["hdg"][2].value)
+            lookup.assert_not_called()
+            load({"rce":Documento("rce",Path("credito.pdf"),r)})
+            self.assertIn("4 de 4",panel.file_summary.value)
+            self.assertFalse(panel.download.disabled)
+            self.assertFalse(panel.load_errors)
+            self.assertEqual(panel._personales()["Nombre(s)"],"Persona")
+            self.assertEqual(panel._personales()["Apellido Paterno"],"Ejemplo")
+            self.assertIn("corrigió la distribución",panel.file_errors.value)
+            lookup.assert_called_once()
+            sent=lookup.call_args.args[0]
+            self.assertEqual([sent[k] for k in ("Nombre(s)","Apellido Paterno","Apellido Materno")],
+                             ["Persona","Ejemplo","Prueba"])
+            asyncio.run(panel.clear_all(None))
+            self.assertIsNone(panel.pending_hdg)
+
+    def test_confirmacion_rfc_se_limita_a_la_pareja_y_puede_retirarse(self):
+        from cedula_pdf import HDG, RCE
+        from expediente import Documento
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel=siger.cedula
+        ev=Evaluacion(personales={"Nombre(s)":"Prueba","Apellido Paterno":"Persona","Apellido Materno":"Ejemplo"})
+        h=HDG(datos={"Nombre(s)":"Persona","Apellido Paterno":"Ejemplo","Apellido Materno":"Prueba",
+                     "RFC":"EAPP000101ABC","CURP":"EAPP000101HMCRRR00"})
+        r=RCE(nombre="Ejemplo Prueba Persona",rfc="EAPP000101ABX",nacimiento="2000-01-01")
+        with patch("cedula_ui.clasificar_lote",return_value=({
+                "evaluation":Documento("evaluation",Path("CSE.xlsx"),ev),
+                "template":Documento("template",Path("formato.xlsx"),[]),
+                "hdg":Documento("hdg",Path("datos.pdf"),h),
+                "rce":Documento("rce",Path("credito.pdf"),r)}, [])), \
+                patch("cedula_ui.buscar_foto",return_value=(None,None,"Sin foto")) as lookup:
+            asyncio.run(panel.load_paths(["CSE.xlsx","datos.pdf","credito.pdf","formato.xlsx"]))
+            self.assertTrue(panel.rfc_confirm.visible)
+            self.assertTrue(panel.download.disabled)
+            self.assertFalse(panel.rfc_confirm.value)
+            lookup.assert_not_called()
+            panel.rfc_confirm.value=True
+            asyncio.run(panel.confirm_rfc(None))
+            self.assertTrue(panel.confirmed_rfc)
+            self.assertFalse(panel.download.disabled)
+            self.assertEqual(panel._personales()["RFC"],h.datos["RFC"])
+            self.assertIn("confirmada manualmente",panel.file_errors.value)
+            self.assertEqual(lookup.call_args.args[0]["Nombre(s)"],"Persona")
+            # Una plantilla nueva no invalida una confirmación de la misma pareja.
+            with patch("cedula_ui.clasificar_lote",return_value=({
+                    "template":Documento("template",Path("otra.xlsx"),[])}, [])):
+                asyncio.run(panel.load_paths(["otra.xlsx"]))
+            self.assertTrue(panel.confirmed_rfc)
+            self.assertFalse(panel.download.disabled)
+            panel.rfc_confirm.value=False
+            asyncio.run(panel.confirm_rfc(None))
+            self.assertFalse(panel.confirmed_rfc)
+            self.assertTrue(panel.download.disabled)
+            self.assertIsNotNone(panel.pending_hdg)
+            self.assertIsNone(panel.hdg)
+            asyncio.run(panel.clear_all(None))
+            self.assertFalse(panel.rfc_confirm.visible)
+
     def test_selector_multiple_y_arrastre_misma_ruta(self):
         from types import SimpleNamespace
         _, siger, _ = build_workspace(Mock(), FakeWorker)

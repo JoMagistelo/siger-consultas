@@ -11,8 +11,8 @@ from cedula import (mapear, exportar, buscar_foto,
                     texto, texto_campo, es_monetario, presente, PERSONALES, TABLAS, vinculos_origen,
                     candidato_vinculo, plan_vinculos, revisar_resultado_vinculo, metadatos_homologados)
 from nomina import ejecutar_lote
-from cedula_pdf import conciliar
-from expediente import TIPOS, clasificar_lote, verificar_complemento
+from cedula_pdf import conciliar, partes_nombre, DiscrepanciaRFC
+from expediente import TIPOS, Documento, clasificar_lote, resolver_complementos, verificar_complemento
 from cedula import normalizar
 
 
@@ -44,6 +44,8 @@ class CedulaPanel:
         self.evaluation = self.template = self.evaluation_path = None
         self.photo = self.match = None
         self.hdg = self.rce = None
+        self.pending_hdg = None
+        self.confirmed_rfc = False
         self.template_warnings = []
         self.doc_paths = {}
         self.load_errors = []
@@ -71,6 +73,7 @@ class CedulaPanel:
         self.template_note = ft.Text("", size=11, color=ui.DANGER)
         self.photo_confirm = ft.Checkbox(label="Incluir fotografía y puesto propuestos por el directorio",
                                          value=False, visible=False, on_change=self.confirm_photo)
+        self.rfc_confirm = ft.Checkbox(label="", value=False, visible=False, on_change=self.confirm_rfc)
         self.template_confirm = ft.Checkbox(label="Confirmo que las secciones existentes de la plantilla son correctas",
                                             value=False, visible=False, on_change=self.confirm_template)
         self.import_expediente = ui.button("Cargar expediente", self.pick_expediente, icon=ft.Icons.UPLOAD_FILE)
@@ -106,7 +109,7 @@ class CedulaPanel:
                        spacing=7, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 self.file_summary,
                 ft.Row([v[0] for v in self.file_cards.values()], spacing=8),
-                self.file_errors,
+                self.file_errors, self.rfc_confirm,
             ], spacing=7), bgcolor=ui.WHITE, padding=10, border_radius=7,
                 border=ft.Border.all(1, "#E5E0DE")),
             self.photo_status, self.template_note, self.template_confirm, self.photo_confirm,
@@ -130,6 +133,23 @@ class CedulaPanel:
         self.photo_confirm.disabled = self.busy
         self.form_section.disabled = self.meta_section.disabled = self.busy
         self.template_confirm.disabled = self.busy
+        self.rfc_confirm.disabled = self.busy
+        reviewable = False
+        review_hdg = self.hdg if self.confirmed_rfc else (self.pending_hdg.datos if self.pending_hdg else None)
+        if self.evaluation is not None and review_hdg is not None and self.rce is not None:
+            try:
+                verificar_complemento(self.evaluation,"hdg",review_hdg,rce=self.rce)
+            except DiscrepanciaRFC:
+                reviewable = True
+            except ValueError:
+                pass
+        self.rfc_confirm.visible = reviewable
+        self.rfc_confirm.value = self.confirmed_rfc
+        if reviewable:
+            self.rfc_confirm.label = (f"Confirmo que HDG (RFC {review_hdg.datos.get('RFC')}) y RCE "
+                f"(RFC {self.rce.rfc}) son de la misma persona; conservar RFC de la HDG.")
+        else:
+            self.rfc_confirm.label = ""
         self.cargos_lookup.disabled = self.busy or not self.evaluation or not plan_vinculos(self.evaluation)
         ui.paint_button(self.cargos_lookup, enabled=not self.cargos_lookup.disabled)
         self.cargos_review.disabled = self.busy or not self.cargos_revision
@@ -147,12 +167,16 @@ class CedulaPanel:
             icon.color = state.color = ui.GREEN if verified and not warning else ui.GOLD
             state.value = ("Validado con avisos" if warning else "Validado") if verified else "Recibido; falta CSE" if loaded else "Pendiente"
             filename.value = self.doc_paths[k].name if loaded and k in self.doc_paths else "Sin archivo"
+            if k == "hdg" and not loaded and self.pending_hdg:
+                state.value = "Recibida; falta corroborar identidad"
+                filename.value = self.pending_hdg.ruta.name
             filename.tooltip = filename.value
             card.bgcolor = ui.GREEN_LIGHT if verified and not warning else ui.GOLD_LIGHT
         self.file_summary.value = f"{4-len(missing)} de 4 documentos" + (
             " · Faltan: " + ", ".join(missing) if missing else " · Expediente completo")
-        warnings = list(dict.fromkeys(a for d in (self.evaluation, self.hdg, self.rce)
-                                      for a in getattr(d, "avisos", [])))
+        warnings = list(dict.fromkeys([*(a for d in (self.evaluation, self.hdg, self.rce)
+                                        for a in getattr(d, "avisos", [])),
+                                        *(self.meta_warnings.value or "").splitlines()]))
         self.file_errors.value = "\n".join([*self.load_errors, *warnings])
         self.file_errors.visible = bool(self.load_errors or warnings)
         self.download.disabled = bool(self.busy or missing or
@@ -163,7 +187,7 @@ class CedulaPanel:
         self.page.update()
 
     def _datos(self):
-        return conciliar(self.evaluation, self.hdg, self.rce)
+        return conciliar(self.evaluation, self.hdg, self.rce, confirmar_rfc=self.confirmed_rfc)
 
     def _personales(self):
         data = dict(self._datos().personales)
@@ -234,6 +258,8 @@ class CedulaPanel:
 
     def _reset_documents(self):
         self.hdg = self.rce = None
+        self.pending_hdg = None
+        self.confirmed_rfc = False
         self.doc_paths.pop("hdg", None)
         self.doc_paths.pop("rce", None)
 
@@ -263,6 +289,8 @@ class CedulaPanel:
         self.busy = True
         self.tabs.selected_index = 0
         self.form.visible, self.metadata.visible = True, False
+        previous_name = partes_nombre(self._datos().personales) if self.evaluation is not None else None
+        previous_pending = self.pending_hdg is not None
         self.load_errors = []
         self.status.value = "Identificando y leyendo documentos localmente…"
         self._controls()
@@ -290,47 +318,99 @@ class CedulaPanel:
                 self.template_note.value = "\n".join(d.datos)
                 self.template_confirm.value = False
                 self.template_confirm.visible = bool(d.datos)
-            # Resolver HDG antes del RCE, independientemente del orden de selección.
-            # Cuando aún no hay CSE, se retienen como pendientes y no se exportan.
-            for kind in ("hdg", "rce"):
-                d = docs.get(kind)
+            # Probar ambas fuentes como pareja, incluso cuando llegan por separado.
+            # Los datos pendientes no participan en metadatos ni en exportación.
+            candidates = {"hdg": [], "rce": []}
+            for kind in candidates:
+                if kind in docs:
+                    candidates[kind].append(docs[kind])
                 old = getattr(self, kind)
-                candidate = d.datos if d else old
-                if candidate is None:
-                    continue
-                path = d.ruta if d else self.doc_paths.get(kind)
-                if self.evaluation is not None:
-                    try:
-                        verificar_complemento(self.evaluation, kind, candidate,
-                            hdg=self.hdg if kind == "rce" else None,
-                            rce=self.rce if kind == "hdg" and "rce" not in docs and not new_eval else None)
-                    except ValueError as exc:
-                        self.load_errors.append(f"{path.name if path else TIPOS[kind]}: {exc}")
-                        # Conservar un documento anterior sólo si vuelve a superar
-                        # la comprobación con el expediente actual.
-                        candidate = None
-                        if old is not None and d and not new_eval:
-                            try:
-                                verificar_complemento(self.evaluation, kind, old,
-                                    hdg=self.hdg if kind == "rce" else None,
-                                    rce=self.rce if kind == "hdg" else None)
-                                candidate, path = old, self.doc_paths.get(kind)
-                            except ValueError:
-                                pass
-                setattr(self, kind, candidate)
-                if candidate is None:
+                if old is not None and kind in self.doc_paths:
+                    candidates[kind].append(Documento(kind, self.doc_paths[kind], old))
+            if self.pending_hdg is not None:
+                candidates["hdg"].append(self.pending_hdg)
+            confirmed_pair = (self.hdg, self.rce) if self.confirmed_rfc else None
+            chosen, self.pending_hdg, rejected = resolver_complementos(
+                self.evaluation, candidates["hdg"], candidates["rce"], pareja_confirmada=confirmed_pair)
+            self.load_errors.extend(rejected)
+            self.confirmed_rfc = bool(confirmed_pair and "hdg" in chosen and "rce" in chosen
+                and chosen["hdg"].datos is confirmed_pair[0] and chosen["rce"].datos is confirmed_pair[1])
+            for kind in candidates:
+                d = chosen.get(kind)
+                setattr(self, kind, d.datos if d else None)
+                if d:
+                    self.doc_paths[kind] = d.ruta
+                else:
                     self.doc_paths.pop(kind, None)
-                elif path:
-                    self.doc_paths[kind] = path
+            current_name = partes_nombre(self._datos().personales) if self.evaluation is not None else None
+            notices = self._datos().avisos if self.evaluation is not None else []
             self.status.value = ("Documentos procesados. Revisa las incidencias." if self.load_errors
-                                 else "Documentos procesados. Revisa los avisos."
-                                 if any(getattr(d, "avisos", []) for d in (self.evaluation,self.hdg,self.rce))
+                                 else "Documentos procesados. Revisa los avisos." if notices
                                  else "Documentos identificados y procesados correctamente.")
-            if new_eval:
+            if self.pending_hdg:
+                # Evitar conservar una fotografía de un nombre con campos aún por corroborar.
+                self.photo = self.match = None
+                self.photo_confirm.value = self.photo_confirm.visible = False
+                self.photo_status.value = "Fotografía pendiente hasta corroborar nombre y apellidos."
+            elif self.evaluation is not None and (new_eval or previous_name != current_name or previous_pending):
+                # La búsqueda usa las partes conciliadas, no la distribución errónea de la CSE.
+                self.photo = self.match = None
+                self.photo_confirm.value = self.photo_confirm.visible = False
                 self.render()
                 await self._fetch()
         except Exception:
             self.status.value = "No se pudo completar la carga. Revisa los archivos y vuelve a intentarlo."
+        finally:
+            self.busy = False
+            self.render()
+
+    async def confirm_rfc(self, e):
+        """Una discrepancia real no se corrige por similitud sin intervención humana."""
+        if self.busy or not self.evaluation or not self.rce:
+            self._controls()
+            return
+        if not self.rfc_confirm.value and self.confirmed_rfc:
+            self.pending_hdg = Documento("hdg", self.doc_paths.pop("hdg"), self.hdg)
+            self.hdg = None
+            self.confirmed_rfc = False
+            self.photo = self.match = None
+            self.photo_confirm.value = self.photo_confirm.visible = False
+            self.photo_status.value = "Fotografía pendiente hasta corroborar nombre y apellidos."
+            self.status.value = "Confirmación de identidad retirada; descarga bloqueada."
+            self.render()
+            return
+        if not self.rfc_confirm.value or not self.pending_hdg:
+            self._controls()
+            return
+        pending = self.pending_hdg
+        try:
+            # Comprobar de nuevo que el caso sigue siendo el de homoclave revisable.
+            try:
+                verificar_complemento(self.evaluation,"hdg",pending.datos,rce=self.rce)
+            except DiscrepanciaRFC:
+                pass
+            else:
+                self._controls()
+                return
+            verificar_complemento(self.evaluation,"hdg",pending.datos,rce=self.rce,confirmar_rfc=True)
+            verificar_complemento(self.evaluation,"rce",self.rce,hdg=pending.datos,confirmar_rfc=True)
+        except ValueError:
+            self.rfc_confirm.value = False
+            self.status.value = "No se pudo confirmar la identidad de los documentos."
+            self._controls()
+            return
+        self.hdg = pending.datos
+        self.doc_paths["hdg"] = pending.ruta
+        self.pending_hdg = None
+        self.confirmed_rfc = True
+        self.load_errors = [a for a in self.load_errors if not a.startswith(pending.ruta.name+":")]
+        self.status.value = "Identidad corroborada manualmente. Revisa los avisos."
+        self.busy = True
+        self.photo = self.match = None
+        self.photo_confirm.value = self.photo_confirm.visible = False
+        try:
+            self.render()
+            await self._fetch()
         finally:
             self.busy = False
             self.render()
@@ -341,7 +421,7 @@ class CedulaPanel:
         self.photo_status.value = "Consultando únicamente nombre y apellidos en el directorio público…"
         self.render()
         try:
-            self.photo, self.match, self.photo_status.value = await asyncio.to_thread(buscar_foto, self.evaluation.personales)
+            self.photo, self.match, self.photo_status.value = await asyncio.to_thread(buscar_foto, self._datos().personales)
             self.photo_confirm.visible = self.match is not None
             # Una foto propuesta procede de una única coincidencia exacta.
             # Preseleccionar su inclusión evita exportar accidentalmente sin imagen.

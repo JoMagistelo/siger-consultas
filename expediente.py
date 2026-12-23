@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cedula import _leer_libro, extraer, validar_plantilla, normalizar, texto
-from cedula_pdf import _pdf, _ocr, parse_hdg, leer_rce, conciliar
+from cedula_pdf import _pdf, _ocr, parse_hdg, leer_rce, partes_nombre, _identity, IdentidadPendiente, DiscrepanciaRFC
 
 TIPOS = {
     "evaluation": "Evaluación socioeconómica (CSE)",
@@ -104,21 +104,89 @@ def _equal_id(a, b):
     return bool(a and b and normalizar(a) == normalizar(b))
 
 
-def verificar_complemento(evaluation, kind, document, hdg=None, rce=None):
+def verificar_complemento(evaluation, kind, document, hdg=None, rce=None, *, confirmar_rfc=False):
     """Exigir al menos una coincidencia positiva; rechazar contradicciones."""
     e = evaluation.personales
     if kind == "hdg":
         h = document.datos
-        positive = bool(_name(e) and all(h.get(k) for k in ("Nombre(s)", "Apellido Paterno", "Apellido Materno"))
-                        and _name(e) == _name(h))
+        corrected = _identity(e, document, rce, confirmar_rfc=confirmar_rfc)
+        positive = corrected or bool(all(partes_nombre(h)) and partes_nombre(e) == partes_nombre(h))
         positive |= any(_equal_id(e.get(k), h.get(k)) for k in ("CURP", "RFC"))
-        conciliar(evaluation, document, rce)
     elif kind == "rce":
         positive = bool(_name(e) and document.nombre and
                         sorted(_name(e).split()) == sorted(normalizar(document.nombre).split()))
         positive |= _equal_id((hdg.datos.get("RFC") if hdg else None) or e.get("RFC"), document.rfc)
-        conciliar(evaluation, hdg, document)
+        _identity(e, hdg, document, confirmar_rfc=confirmar_rfc)
     else:
         raise ValueError("Complemento desconocido.")
     if not positive:
         raise ValueError("No se pudo verificar que el documento pertenezca a esta evaluación. Revisa identidad y OCR.")
+
+
+def resolver_complementos(evaluation, hdgs, rces, *, pareja_confirmada=None):
+    """Selecciona una pareja compatible (nuevos primero), o sólo documentos válidos.
+
+    Las listas contienen Documento(s) nuevos y previamente aceptados. Una HDG
+    pendiente de corroboración se conserva aparte y nunca se usa para exportar.
+    """
+    if evaluation is None:
+        return ({k: docs[0] for k, docs in (("hdg", hdgs), ("rce", rces)) if docs}, None, [])
+    valid_rces = []
+    failures = {}
+    for i, r in enumerate(rces):
+        try:
+            verificar_complemento(evaluation, "rce", r.datos)
+            valid_rces.append((i, r))
+        except ValueError as exc:
+            failures[("rce", i)] = str(exc)
+
+    # Probar las parejas completas antes de tomar decisiones por separado.
+    # Esto hace que cargar RCE y HDG juntos o en distinto orden dé igual.
+    chosen = {}
+    pending = None
+    review_pair = None
+    for i, h in enumerate(hdgs):
+        for j, r in enumerate(rces):
+            try:
+                confirmed = bool(pareja_confirmada and pareja_confirmada[0] is h.datos
+                                 and pareja_confirmada[1] is r.datos)
+                verificar_complemento(evaluation, "hdg", h.datos, rce=r.datos, confirmar_rfc=confirmed)
+                verificar_complemento(evaluation, "rce", r.datos, hdg=h.datos, confirmar_rfc=confirmed)
+                chosen = {"hdg": h, "rce": r}
+                break
+            except ValueError as exc:
+                if isinstance(exc, DiscrepanciaRFC) and review_pair is None:
+                    review_pair = (h, r)
+                failures[("hdg", i)] = str(exc)
+                failures[("rce", j)] = str(exc)
+        if chosen:
+            break
+    if not chosen and review_pair:
+        pending, r = review_pair
+        # RCE se mantiene prevalidado por la CSE; HDG no se usa hasta confirmar.
+        if any(r is valid for _, valid in valid_rces):
+            chosen = {"rce": r}
+        else:
+            pending = None
+    if not chosen:
+        for i, h in enumerate(hdgs):
+            try:
+                verificar_complemento(evaluation, "hdg", h.datos)
+                chosen["hdg"] = h
+                pending = None
+                break
+            except IdentidadPendiente as exc:
+                if pending is None:
+                    pending = h
+                failures.setdefault(("hdg", i), str(exc))
+            except ValueError as exc:
+                failures[("hdg", i)] = str(exc)
+        if "hdg" not in chosen and valid_rces:
+            chosen["rce"] = valid_rces[0][1]
+
+    errors = []
+    for k, docs in (("hdg", hdgs), ("rce", rces)):
+        if docs and chosen.get(k) is not docs[0]:
+            message = failures.get((k, 0), "No se pudo corroborar con los otros documentos.")
+            errors.append(f"{docs[0].ruta.name}: {message}")
+    return chosen, pending, errors

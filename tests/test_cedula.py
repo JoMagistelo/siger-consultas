@@ -123,6 +123,19 @@ class TestCedula(unittest.TestCase):
         with self.assertRaises(ValueError):
             exportar(self.template,self.template,result)
 
+    def test_terminacion_residual_oculta_no_crea_cuenta_ficticia(self):
+        w=load_workbook(self.source)
+        e=w["Datos Económicos"]
+        e["BB458"]=1
+        e["H470"]="9999"
+        e.row_dimensions[470].hidden=True
+        w.save(self.source)
+        w.close()
+        ev=extraer(self.source)
+        self.assertEqual(len(ev.secciones["Activos financieros"]),1)
+        self.assertNotIn("9999",[r["Últimos 4 dígitos"] for r in ev.secciones["Activos financieros"]])
+        self.assertTrue(any("sólo terminación de cuenta" in a for a in ev.avisos))
+
     def test_filas_ocultas_y_filtros_no_esconden_bienes_ni_vehiculos(self):
         ev = extraer(self.source)
         ev.secciones["Vehículos"].append(dict(ev.secciones["Vehículos"][0], Marca="SEGUNDO AUTO"))

@@ -267,7 +267,13 @@ def extraer(path):
                 d = row(sh, fields, r)
                 if any(presente(d.get(k)) for k in anchors):
                     if sh.row_dimensions[r].hidden:
-                        out.avisos.append(f"{title}: renglón oculto con datos ({r}); no se importó.")
+                        if (title in ("Activos financieros", "Pasivos financieros")
+                                and presente(d.get("Últimos 4 dígitos"))
+                                and not any(presente(d.get(k)) for k in ("Tipo", "Institución", "Saldo final"))):
+                            out.avisos.append(f"{title}: renglón oculto ({r}) con sólo terminación de cuenta; "
+                                              "no contiene tipo, institución ni saldo. No se importó como cuenta.")
+                        else:
+                            out.avisos.append(f"{title}: renglón oculto con datos ({r}); no se importó.")
                     else:
                         result.append(d)
             out.secciones[title] = result

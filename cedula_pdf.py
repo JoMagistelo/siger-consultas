@@ -4,6 +4,7 @@ Los PDF nunca salen del equipo. PaddleOCR es optativo, con modelos locales
 preinstalados; un documento digital se lee sin OCR.
 """
 from dataclasses import dataclass, field, replace
+from datetime import date
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -43,6 +44,7 @@ class RCE:
     nombre: str = ""
     rfc: str = ""
     avisos: list = field(default_factory=list)
+    nacimiento: str = ""  # Fecha de nacimiento explícita del encabezado RCE.
 
 
 def civil(value):
@@ -109,6 +111,7 @@ def parse_hdg(texto_pdf):
     value = civil(field(r"Estado\s+civil", r"No\.\s*Dependientes"))
     if value:
         h.datos["Estado civil"] = value
+    sin_numero = set()
     for key, label in (("correo personal", r"Correo\s+electr[oóéè]nico\s+personal"),
                        ("Celular personal", r"No\.\s*celular\s*(?:\(\+52\))?"),
                        ("teléfono de casa", r"Tel\.\s*particular")):
@@ -126,6 +129,10 @@ def parse_hdg(texto_pdf):
                 continue
             same = re.split(r"Correo\s+electr", tail[0], flags=re.I)[0]
             for line in (same, *tail[1:]):
+                # "s/n" es un valor explícito, no un fallo OCR ni un teléfono.
+                if re.match(r"^\s*:?\s*(?:s\s*/\s*n\b|sin\s+n[uú]mero\b|no\s+aplica\b)", line, re.I):
+                    sin_numero.add(key)
+                    break
                 # Teléfono de exactamente 10 dígitos, espacios/guiones opcionales.
                 found = re.search(r"(?<!\d)(?:\d[ \-]?){9}\d(?!\d)", line)
                 if found:
@@ -135,7 +142,7 @@ def parse_hdg(texto_pdf):
     if acad:
         h.cedulas = list(dict.fromkeys(re.findall(r"(?<!\d)\d{6,9}(?!\d)", acad.group())))
     for k in ("CURP", "RFC", "Estado civil", "Área", "Puesto", "correo personal", "Celular personal", "teléfono de casa"):
-        if not h.datos.get(k):
+        if not h.datos.get(k) and k not in sin_numero:
             h.avisos.append(f"HDG: no se pudo verificar {k}.")
     return h
 
@@ -267,6 +274,27 @@ def _details(lines, summaries):
     return out
 
 
+def _nacimiento_rce(lines):
+    """Fecha explícita del encabezado, no una fecha tomada de los créditos."""
+    pattern = re.compile(r"\b(\d{1,2})[-/ ]([A-Z]{3}|\d{1,2})[-/ ](\d{4})\b", re.I)
+    for x,y,t in lines:
+        if "fecha de nacimiento" not in normalizar(t):
+            continue
+        m = pattern.search(t)
+        if not m:
+            values = sorted((xx,v) for xx,yy,v in lines
+                            if x < xx < x+160 and abs(yy-y)<3 and pattern.fullmatch(v.strip()))
+            if len(values) != 1:
+                continue
+            m = pattern.fullmatch(values[0][1].strip())
+        try:
+            month = int(m[2]) if m[2].isdigit() else MESES.index(m[2].upper())+1
+            return date(int(m[3]), month, int(m[1])).isoformat()
+        except (ValueError, IndexError):
+            continue
+    return ""
+
+
 def leer_rce(path):
     with _pdf(path) as doc:
         lines = [_lines(p) for p in doc]
@@ -291,7 +319,8 @@ def leer_rce(path):
         missing = sum(c.activo and getattr(c, field) in (None, "") for c in records)
         if missing:
             warnings.append(f"RCE: {missing} créditos activos sin {label} legible.")
-    return RCE(records, name[1] if name else "", rfc.group() if rfc else "", warnings)
+    return RCE(records, name[1] if name else "", rfc.group() if rfc else "", warnings,
+               _nacimiento_rce(lines[0]) if lines else "")
 
 
 def _last4(v):
@@ -303,29 +332,107 @@ def _same(r, c):
     return banco(r.get("Institución"))==banco(c.banco) and tipo(r.get("Tipo"))==tipo(c.tipo) and _last4(r.get("Últimos 4 dígitos"))==_last4(c.cuenta)
 
 
-def _identity(personales, hdg, rce):
-    expected = " ".join(texto(personales.get(k)) for k in ("Nombre(s)","Apellido Paterno","Apellido Materno")).strip()
+CAMPOS_NOMBRE = ("Nombre(s)", "Apellido Paterno", "Apellido Materno")
+
+
+class IdentidadPendiente(ValueError):
+    """Las partes coinciden, pero aún falta un identificador corroborante."""
+
+
+class DiscrepanciaRFC(IdentidadPendiente):
+    """Sólo una discrepancia de homoclave corroborable admite revisión manual."""
+
+
+def partes_nombre(datos):
+    return tuple(normalizar(datos.get(k)) for k in CAMPOS_NOMBRE)
+
+
+def _tokens_nombre(partes):
+    return sorted(" ".join(partes).split())
+
+
+def _id_igual(a, b, pattern):
+    # No usar un RFC/CURP vacío, parcial o una cadena de nombre de archivo.
+    return bool(a and b and re.fullmatch(pattern, str(a).strip(), re.I)
+                and normalizar(a) == normalizar(b))
+
+
+def _revision_rfc(personales, h, rce):
+    """Regla estricta para ofrecer revisión, jamás para aceptar automáticamente."""
+    expected, obtained = partes_nombre(personales), partes_nombre(h)
+    if not (all(expected) and all(obtained) and _tokens_nombre(expected) == _tokens_nombre(obtained)
+            and rce.nombre and sorted(normalizar(rce.nombre).split()) == _tokens_nombre(expected)):
+        return False
+    a, b = texto(h.get("RFC")).upper(), texto(rce.rfc).upper()
+    curp = texto(h.get("CURP")).upper()
+    if not (len(a)==len(b)==13 and re.fullmatch(RFC_RE,a) and re.fullmatch(RFC_RE,b)
+            and re.fullmatch(CURP_RE,curp) and a[:10]==b[:10]==curp[:10]
+            and sum(x!=y for x,y in zip(a[10:],b[10:]))==1):
+        return False
+    try:
+        born = date.fromisoformat(rce.nacimiento)
+    except (ValueError,TypeError):
+        return False
+    return born.strftime("%y%m%d") == curp[4:10]
+
+
+def _identity(personales, hdg, rce, *, confirmar_rfc=False):
+    """Verifica contradicciones y devuelve si hay que corregir la distribución.
+
+    Una permutación exacta de palabras no basta para identificar a alguien:
+    exigir también un identificador coincidente y, si viene del RCE, su nombre.
+    No hacer coincidencias difusas ni inferir la estructura de los apellidos.
+    """
+    expected = partes_nombre(personales)
+    tokens = _tokens_nombre(expected)
+    h = hdg.datos if hdg else {}
     if hdg:
-        obtained = " ".join(texto(hdg.datos.get(k)) for k in ("Nombre(s)","Apellido Paterno","Apellido Materno")).strip()
-        if obtained and all(hdg.datos.get(k) for k in ("Nombre(s)","Apellido Paterno","Apellido Materno")) and normalizar(obtained)!=normalizar(expected):
-            raise ValueError("El nombre de la HDG no coincide con la evaluación. Revisa el archivo y el OCR.")
-        for key in ("CURP","RFC"):
-            if personales.get(key) and hdg.datos.get(key) and normalizar(personales[key])!=normalizar(hdg.datos[key]):
+        for key in ("CURP", "RFC"):
+            if personales.get(key) and h.get(key) and normalizar(personales[key]) != normalizar(h[key]):
                 raise ValueError(f"El {key} de la HDG no coincide con la evaluación.")
+    rfc_confirmado = False
     if rce:
-        if rce.nombre and sorted(normalizar(rce.nombre).split())!=sorted(normalizar(expected).split()):
+        if rce.nombre and sorted(normalizar(rce.nombre).split()) != tokens:
             raise ValueError("El nombre del RCE no coincide con la evaluación.")
-        known_rfc = (hdg.datos.get("RFC") if hdg else None) or personales.get("RFC")
-        if known_rfc and rce.rfc and normalizar(known_rfc)!=normalizar(rce.rfc):
-            raise ValueError("El RFC del RCE no coincide con el expediente.")
+        # Un RFC literal de la CSE que contradice al RCE nunca se omite.
+        if personales.get("RFC") and rce.rfc and normalizar(personales["RFC"]) != normalizar(rce.rfc):
+            raise ValueError("El RFC del RCE no coincide con la evaluación.")
+        if h.get("RFC") and rce.rfc and normalizar(h["RFC"]) != normalizar(rce.rfc):
+            if not _revision_rfc(personales, h, rce):
+                raise ValueError("El RFC del RCE no coincide con el expediente.")
+            if not confirmar_rfc:
+                raise DiscrepanciaRFC("HDG y RCE coinciden en nombre, fecha de nacimiento y base del RFC, "
+                                     "pero difieren en un carácter de homoclave. Requiere confirmación manual.")
+            rfc_confirmado = True
+    obtained = partes_nombre(h)
+    if hdg and all(obtained) and obtained != expected:
+        if not all(expected) or _tokens_nombre(obtained) != tokens:
+            raise ValueError("El nombre de la HDG no coincide con la evaluación. Revisa el archivo y el OCR.")
+        anchored = (rfc_confirmado or _id_igual(personales.get("RFC"), h.get("RFC"), RFC_RE)
+                    or _id_igual(personales.get("CURP"), h.get("CURP"), CURP_RE)
+                    or bool(rce and rce.nombre and sorted(normalizar(rce.nombre).split()) == tokens
+                            and _id_igual(h.get("RFC"), rce.rfc, RFC_RE)))
+        if not anchored:
+            raise IdentidadPendiente("La HDG contiene las mismas palabras en otros campos. "
+                                    "Se requiere corroborar RFC o CURP (o cargar el RCE con RFC coincidente).")
+        return True
+    return False
 
 
-def conciliar(evaluacion, hdg=None, rce=None):
-    _identity(evaluacion.personales, hdg, rce)
+def conciliar(evaluacion, hdg=None, rce=None, *, confirmar_rfc=False):
+    reordenado = _identity(evaluacion.personales, hdg, rce, confirmar_rfc=confirmar_rfc)
     personal = dict(evaluacion.personales)
     sec = deepcopy(evaluacion.secciones)
     avisos = list(evaluacion.avisos)
     if hdg:
+        if (confirmar_rfc and rce and hdg.datos.get("RFC") and rce.rfc
+                and normalizar(hdg.datos["RFC"]) != normalizar(rce.rfc)):
+            avisos.append("Identificación: discrepancia de homoclave RFC entre HDG y RCE confirmada "
+                          "manualmente. Se conserva el RFC de la HDG; cotejar con constancia fiscal.")
+        if reordenado:
+            personal.update({k: hdg.datos[k] for k in CAMPOS_NOMBRE})
+            avisos.append("Identificación: se corrigió la distribución de nombre y apellidos de la CSE "
+                          "con las etiquetas de la HDG y la corroboración de identidad. El original no se modificó.")
         for k in ("CURP","RFC","Estado civil","Área","Puesto","correo personal","Celular personal","teléfono de casa"):
             if hdg.datos.get(k):
                 personal[k] = hdg.datos[k]
