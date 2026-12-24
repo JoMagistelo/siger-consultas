@@ -17,6 +17,15 @@ class PruebasEdicion(unittest.TestCase):
         aplicar_edicion(r, "original", "MARIA FERNANDA RUIZ GARCIA")
         self.assertEqual((r.nombre, r.paterno, r.materno), ("MARIA FERNANDA", "RUIZ", "GARCIA"))
 
+    def test_editar_entrada_a_nombre_parcial(self):
+        r = preparar("JOSE CRUZ GOMEZ", "PERSONA")
+        for entrada, esperado in (("JUAN", ("JUAN", "", "")),
+                                  ("JUAN PEREZ", ("JUAN", "PEREZ", ""))):
+            r.estado, r.registros = "ENCONTRADO", 12
+            aplicar_edicion(r, "original", entrada)
+            self.assertEqual((r.nombre, r.paterno, r.materno), esperado)
+            self.assertEqual((r.estado, r.registros), ("PENDIENTE", None))
+
     def test_edicion_empresa_actualiza_busqueda(self):
         r = preparar("BIMBO", "EMPRESA")
         aplicar_edicion(r, "original", "GRUPO BIMBO")

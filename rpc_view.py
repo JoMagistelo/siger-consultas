@@ -94,7 +94,7 @@ class RpcView:
         self.modal_height = min(620, max(220, alto - 180))
         self.body = ft.Column([], width=self.modal_width, height=self.modal_height, spacing=7)
         self.dialog = ft.AlertDialog(modal=True,
-                                     title=ft.Text("Detalles del registro", size=15, weight=ft.FontWeight.BOLD),
+                                     title=ui.dialog_heading("Detalles del registro"),
                                      content=self.body, actions=[])
         self.render("empresas")
         self.page.show_dialog(self.dialog)
@@ -137,7 +137,7 @@ class RpcView:
         key = tuple(record.criterios().items())
         lista = self.cache.get(key)
         if lista is None:
-            return "Solo conteo" if record.estado == "ENCONTRADO" else "—"
+            return ("Bajo demanda" if (record.registros or 0) >= 10 else "Solo conteo") if record.estado == "ENCONTRADO" else "—"
         total = lista["total"]
         if not total:
             return "Sin coincidencias"
@@ -186,7 +186,7 @@ class RpcView:
         self.dialog = None
         self.cambio_local = False
 
-    def request(self, accion, empresa=None):
+    def request(self, accion, empresa=None, pendientes=None):
         if self.busy or self.panel.running:
             return
         if not self.panel.connected:
@@ -202,8 +202,24 @@ class RpcView:
         datos = {"solicitud": self.pending, "criterios": self.criterios.copy()}
         if empresa is not None:
             datos["empresa"] = dict(empresa)
+        if pendientes is not None:
+            datos["pendientes"] = pendientes
         self.panel.comandos.put((accion, datos))
         self.render("espera", "Preparando navegación en el RPC…")
+
+    async def descargar_fichas(self, e):
+        if self.busy or self.panel.running or not self.panel.connected or not self.lista:
+            return
+        def pendiente(empresa):
+            ficha = self.fichas.get((self.key, clave_empresa(empresa))) or {}
+            return ficha.get("estado") != "RESTRINGIDA" and ficha.get("socios_estado") not in (
+                "COMPLETA", "RESTRINGIDA", "NO DISPONIBLE")
+        pendientes = [clave_empresa(empresa) for empresa in self.lista["empresas"] if pendiente(empresa)]
+        if not pendientes:
+            ui.notice(self.page, "RPC", "Todas las fichas disponibles ya fueron recuperadas.")
+            return
+        self.empresa = self.ficha = None
+        self.request("rpc_fichas_manual", pendientes=pendientes)
 
     async def update_list(self, e):
         if self.busy or self.panel.running or not self.panel.connected:
@@ -235,7 +251,7 @@ class RpcView:
                 self.render("ficha")
             else:
                 self.render("error", data["texto"])
-        elif data["accion"] == "rpc_listar":
+        elif data["accion"] in ("rpc_listar", "rpc_fichas_manual"):
             self.lista = data["detalle"]
             self.cache[self.key] = self.lista
             self.empresa = self.ficha = None
@@ -360,8 +376,8 @@ class RpcView:
             items.append(ft.Container(
                 ft.Row([ui.cell(empresa["fme"], 90), ui.cell(empresa["razon"], 340),
                         ui.cell(empresa["oficina"], 150), self.celda_disponibilidad(ficha)], spacing=0),
-                bgcolor=ui.GREEN_LIGHT if selected else ui.CREAM if len(items) % 2 else ui.WHITE,
-                border=ft.Border.all(1, ui.GREEN) if selected else None,
+                bgcolor=ui.BURGUNDY_LIGHT if selected else ui.CREAM if len(items) % 2 else ui.WHITE,
+                border=ft.Border.all(1, ui.BURGUNDY) if selected else None,
                 on_click=partial(self.choose, empresa), padding=2, border_radius=4))
         self.rows.controls = items or [ft.Text("Sin coincidencias para mostrar.", size=11)]
 
@@ -414,7 +430,7 @@ class RpcView:
                            size=11), ft.Divider()]
         actions = [ui.button("Cancelar" if self.busy else "Cerrar", self.close)]
         if view == "espera":
-            content.extend([ft.ProgressBar(color=ui.GREEN), ft.Text(message, size=12),
+            content.extend([ft.ProgressBar(color=ui.BURGUNDY), ft.Text(message, size=12),
                             ft.Text("No manipules la pestaña de SIGER mientras se recuperan los datos.", size=10)])
         elif view == "error":
             content.append(ft.Text(message, size=12, color=ui.DANGER, selectable=True))
@@ -434,7 +450,7 @@ class RpcView:
             elif record.estado != "ENCONTRADO":
                 content.append(ft.Text("No hay coincidencias registrales disponibles para revisar.", size=11))
             elif self.lista is None:
-                content.append(ft.Text(self.errores_precarga.get(self.key, "Este resultado solo tiene el conteo. Consulta con detalles para recuperar las empresas."), size=11))
+                content.append(ft.Text(self.errores_precarga.get(self.key, "Solo se guardó el conteo. Recupera las empresas cuando necesites consultar sus fichas."), size=11))
                 if not self.panel.running and self.panel.connected:
                     actions.insert(0, ui.button("Recuperar empresas", self.update_list))
             else:
@@ -453,6 +469,8 @@ class RpcView:
                 actions = [ft.IconButton(icon=ft.Icons.REFRESH, tooltip="Actualizar coincidencias",
                                          on_click=self.update_list, disabled=self.panel.running or not self.panel.connected),
                            self.direct_socios, self.review,
+                           ft.OutlinedButton(content="Descargar fichas", on_click=self.descargar_fichas,
+                                             disabled=self.panel.running or not self.panel.connected),
                            ft.OutlinedButton(content="Ver evidencia", on_click=self.show_evidences,
                                              disabled=not self.lista["evidencias"]), *actions]
         elif view == "ficha":
@@ -478,7 +496,7 @@ class RpcView:
             if self.ficha.get("socios_estado") in ("INCOMPLETA", "ERROR", "CARGANDO") and not self.panel.running and not self.busy and self.panel.connected:
                 actions.insert(0, ft.OutlinedButton(content="Reintentar ficha", on_click=self.retry_company))
             if self.busy or (self.panel.running and self.ficha.get("socios_estado") == "CARGANDO"):
-                content.append(ft.ProgressBar(color=ui.GREEN))
+                content.append(ft.ProgressBar(color=ui.BURGUNDY))
             if self.ficha.get("aviso_regreso"):
                 content.append(ft.Text(self.ficha["aviso_regreso"], size=10, color=ui.DANGER))
             actions.insert(0, ft.OutlinedButton(content="Regresar", on_click=self.back, disabled=self.busy))
@@ -526,3 +544,4 @@ class RpcView:
         self.dialog.actions = actions
         if getattr(self.dialog, "open", False):
             self.page.update()
+

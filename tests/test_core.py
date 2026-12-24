@@ -11,6 +11,27 @@ def xml(total):
 
 
 class Logica(unittest.TestCase):
+    def test_un_nombre(self):
+        self.assertEqual(separar_nombre("  JUAN  "), ("JUAN", "", ""))
+        self.assertEqual(preparar("JUAN", "PERSONA").criterios(),
+                         dict(nombre="JUAN", paterno="", materno="", razon=""))
+
+    def test_nombre_y_apellido(self):
+        self.assertEqual(separar_nombre("JUAN   PEREZ"), ("JUAN", "PEREZ", ""))
+        self.assertEqual(preparar("JUAN PEREZ", "PERSONA").criterios(),
+                         dict(nombre="JUAN", paterno="PEREZ", materno="", razon=""))
+
+    def test_nombre_compuesto_sin_apellidos(self):
+        self.assertEqual(preparar("JUAN CARLOS | |", "PERSONA").criterios(),
+                         dict(nombre="JUAN CARLOS", paterno="", materno="", razon=""))
+
+    def test_nombre_vacio_no_permitido(self):
+        for entrada in ("", "   ", "\t"):
+            with self.subTest(entrada=entrada), self.assertRaises(ValueError):
+                separar_nombre(entrada)
+            with self.subTest(entrada=entrada), self.assertRaises(ValueError):
+                preparar(entrada, "PERSONA")
+
     def test_tres(self):
         self.assertEqual(separar_nombre('JOSE CRUZ GOMEZ'), ('JOSE', 'CRUZ', 'GOMEZ'))
 

@@ -246,13 +246,15 @@ def carpeta_evidencias():
 
 
 def capturar_evidencia(frame, tabla, archivo):
-    """PNG original del elemento completo; no reescalar ni alterar el contenido."""
+    """PNG de toda la página del portal, no sólo de la tabla de resultados."""
     validar_origen(frame)
+    validar_origen(frame.page)
     elemento = por_id(frame, tabla)
     elemento.scroll_into_view_if_needed(timeout=10000)
-    # La captura de Playwright comprueba estabilidad y conserva el tamaño nativo.
-    elemento.screenshot(path=str(archivo), timeout=15000, animations="disabled",
-                        scale="css")
+    # Capturar también encabezado, criterios, paginación y el contenido fuera del
+    # viewport. No capturar el escritorio (puede contener información ajena).
+    frame.page.screenshot(path=str(archivo), full_page=True, timeout=15000,
+                          animations="disabled", scale="device")
 
 
 def recorrer(frame, tabla, cancelar, fase, destino=None, avance=None, *, inicial=None, metricas=None):
@@ -623,20 +625,32 @@ def vista_coincide(frame, criterios, lista, *, permitir_formulario_limpio=False)
         return False
 
 
-def extraccion_automatica(total, limite=10):
-    """0: solo empresas; None: todas las fichas; entero: umbral inclusivo."""
+def listado_automatico(total):
+    """Diez o más coincidencias: no paginar ni capturar fichas sin acción explícita."""
+    return 0 <= total < 10
+
+
+def listar_si_permitido(frame, criterios, cancelar, fase, cantidad):
+    """Conservar el conteo sin recorrer ni capturar páginas grandes."""
+    if not listado_automatico(cantidad):
+        return None
+    return listar(frame, criterios, cancelar, fase, cantidad=cantidad)
+
+
+def extraccion_automatica(total, limite=9):
+    """0: solo listado, umbral de seguridad obligatorio menor a 10."""
     if limite is not None and (type(limite) is not int or not 0 <= limite <= 30):
         raise ValueError("Umbral de extracción inválido.")
-    return total > 0 and (limite is None or total <= limite)
+    return 0 < total < 10 and (limite is None or total <= limite)
 
 
-def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
+def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar, *, pendientes=None):
     """Trabajo secuencial en el hilo del navegador; publicar cada ficha por separado.
 
     No repetir el listado completo. Si el portal conserva la tabla, se reutiliza.
     Los resultados parciales se entregan incluso si se interrumpe el recorrido.
     """
-    empresas = lista["empresas"]
+    empresas = [e for e in lista["empresas"] if pendientes is None or clave_empresa(e) in pendientes]
     retorno = False
     for i, empresa in enumerate(empresas, 1):
         if cancelar.is_set():
@@ -675,3 +689,4 @@ def precargar_fichas(localizar, criterios, lista, cancelar, fase, publicar):
             break
         if cancelar.is_set():
             break
+

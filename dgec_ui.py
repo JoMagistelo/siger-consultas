@@ -3,17 +3,21 @@ import base64
 from dgec_logo import LOGO_BASE64
 import flet as ft
 
+BURGUNDY = "#611232"
+BURGUNDY_DARK = "#421023"
+BURGUNDY_LIGHT = "#F1E5EA"
+SURFACE = "#FAFAF9"
 GREEN = "#1F4D3A"
 GREEN_DARK = "#163A2C"
 GREEN_LIGHT = "#E8F0EC"
 GOLD = "#B08D57"
 GOLD_LIGHT = "#F4EEE5"
-CREAM = "#F7F4EE"
+CREAM = "#FAF9F6"
 ROW_ALT = "#FAFAF8"
 DANGER = "#A63D40"
 WHITE = "#FFFFFF"
-VERSION = "1.3.0"
-APP_TITLE = "Sistema de Consultas de Información"
+VERSION = "1.4.0"
+APP_TITLE = "Sistema de Investigación de Antecedentes"
 
 
 def configure(page):
@@ -25,53 +29,81 @@ def configure(page):
     page.window.resizable = True
     page.window.maximizable = True
     page.window.prevent_close = True
-    page.padding = 10
+    page.window.max_width = page.window.max_height = None
+    page.window.maximized = False
+    page.padding = 0
     style = ft.ButtonStyle(
         text_style=ft.TextStyle(size=11), icon_size=16,
         padding=ft.Padding.symmetric(horizontal=12, vertical=7),
         visual_density=ft.VisualDensity.COMPACT,
     )
     page.theme = ft.Theme(
+        color_scheme_seed=BURGUNDY,
         visual_density=ft.VisualDensity.COMPACT,
         filled_button_theme=ft.FilledButtonTheme(style=style),
         outlined_button_theme=ft.OutlinedButtonTheme(style=style),
         text_button_theme=ft.TextButtonTheme(style=style),
     )
     page.theme_mode = ft.ThemeMode.LIGHT
-    page.bgcolor = ft.Colors.SURFACE
+    page.bgcolor = SURFACE
+    page.scroll = None
 
 
 def header(title, help_handler):
-    logo = ft.Image(src=base64.b64decode(LOGO_BASE64), width=108, height=42, fit=ft.BoxFit.CONTAIN)
+    logo = ft.Image(src=base64.b64decode(LOGO_BASE64), width=140, height=44, fit=ft.BoxFit.COVER)
     return [
-        ft.Row([
-            ft.Container(logo, width=116, height=46, alignment=ft.Alignment.CENTER),
+        ft.Container(ft.Row([
+            ft.Container(logo, width=152, height=52, bgcolor=SURFACE,
+                         border_radius=6, alignment=ft.Alignment.CENTER),
             ft.Column([
-                ft.Text("Secretaría Anticorrupción y Buen Gobierno", size=10, weight=ft.FontWeight.W_500),
-                ft.Text("Dirección General de Evaluación de Confianza", size=9, weight=ft.FontWeight.W_500),
-                ft.Text("Departamento de Investigación de Antecedentes", size=8, color=ft.Colors.ON_SURFACE_VARIANT),
+                ft.Text("Secretaría Anticorrupción y Buen Gobierno", size=11,
+                        weight=ft.FontWeight.W_600, color=WHITE),
+                ft.Text("Dirección General de Evaluación de Confianza", size=10,
+                        weight=ft.FontWeight.W_500, color=WHITE),
+                ft.Text("Departamento de Investigación de Antecedentes", size=9, color="#F4E8EB"),
             ], spacing=1, expand=True),
-        ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ], spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            bgcolor=BURGUNDY, border_radius=7,
+            border=ft.Border.only(bottom=ft.BorderSide(2, GOLD)),
+            padding=ft.Padding.symmetric(horizontal=12, vertical=6)),
         ft.Divider(height=7),
         ft.Row([
-            ft.Text(title, size=17, weight=ft.FontWeight.BOLD),
+            ft.Text(title, size=17, weight=ft.FontWeight.BOLD, color=BURGUNDY_DARK),
             ft.Container(expand=True),
-            ft.Container(ft.Text(f"Versión {VERSION}", size=8, weight=ft.FontWeight.BOLD),
-                         bgcolor=GOLD_LIGHT, padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                         border_radius=11),
-            ft.IconButton(icon=ft.Icons.HELP_OUTLINE, tooltip="Ayuda", on_click=help_handler),
+            ft.Container(ft.Text(f"Versión {VERSION}", size=12, weight=ft.FontWeight.BOLD, color=WHITE),
+                         bgcolor=BURGUNDY, padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+                         border_radius=8),
+            ft.IconButton(icon=ft.Icons.HELP_OUTLINE, icon_size=18, width=30, height=30, padding=4,
+                          tooltip="Ayuda", on_click=help_handler),
         ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     ]
 
 
+def paint_button(control, *, enabled, gold=False):
+    """Flet mantiene los colores explícitos aunque disabled=True."""
+    control.bgcolor = (GOLD if gold else BURGUNDY) if enabled else "#E5E5E5"
+    control.color = (BURGUNDY_DARK if gold else WHITE) if enabled else "#777777"
+
+
 def button(text, handler=None, *, icon=None, gold=False, disabled=False):
-    return ft.FilledButton(content=text, icon=icon, on_click=handler,
-                           disabled=disabled, bgcolor=GOLD if gold else GREEN, color=WHITE)
+    control = ft.FilledButton(content=text, icon=icon, on_click=handler, disabled=disabled,
+                              elevation=0)
+    paint_button(control, enabled=not disabled, gold=gold)
+    return control
+
+
+def dialog_heading(title, icon=ft.Icons.INFO_OUTLINE):
+    return ft.Container(ft.Row([
+        ft.Icon(icon, color="#F1E3C9", size=22),
+        ft.Text(title, size=16, weight=ft.FontWeight.BOLD, color=WHITE, expand=True),
+    ], spacing=9), bgcolor=BURGUNDY, border_radius=7,
+        border=ft.Border.only(bottom=ft.BorderSide(2, GOLD)),
+        padding=ft.Padding.symmetric(horizontal=13, vertical=11))
 
 
 def metric(label, value, handler):
     return ft.Container(ft.Column([
-        ft.Text(label, size=9, color=GREEN_DARK),
+        ft.Text(label, size=9, color=BURGUNDY_DARK),
         value,
     ], spacing=2), bgcolor=CREAM, border_radius=7, padding=8, expand=True,
         border=ft.Border.all(2, CREAM), on_click=handler,
@@ -79,8 +111,8 @@ def metric(label, value, handler):
 
 
 def select_metric(card, active):
-    card.bgcolor = GREEN_LIGHT if active else CREAM
-    card.border = ft.Border.all(2, GREEN if active else CREAM)
+    card.bgcolor = BURGUNDY_LIGHT if active else CREAM
+    card.border = ft.Border.all(2, BURGUNDY if active else CREAM)
 
 
 def status_color(status):
@@ -98,7 +130,7 @@ def table_header(columns):
         ft.Container(ft.Text(label, size=10, color=WHITE, weight=ft.FontWeight.W_600),
                      expand=width, padding=5)
         for label, width in columns
-    ], spacing=0), bgcolor=GREEN, border_radius=4)
+    ], spacing=0), bgcolor=BURGUNDY_DARK, border_radius=4)
 
 
 def cell(value, width, *, color=None, handler=None, tooltip=None):
@@ -114,8 +146,9 @@ def notice(page, title, message, confirm=None):
         if confirm:
             confirm()
     page.show_dialog(ft.AlertDialog(
-        modal=True, title=ft.Text(title, size=15, weight=ft.FontWeight.BOLD, color=GREEN_DARK),
+        modal=True, title=dialog_heading(title),
         content=ft.Text(message, size=11),
         actions=([ft.TextButton(content="Cancelar", on_click=lambda e: page.pop_dialog())] if confirm else [])
                 + [button("Aceptar", accept)],
     ))
+

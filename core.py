@@ -41,10 +41,14 @@ COLUMNAS = ["Tipo", "Entrada", "Nombre(s)", "Apellido paterno", "Apellido matern
 
 
 def separar_nombre(texto: str) -> tuple[str, str, str]:
-    """Regla solicitada: las dos últimas PALABRAS son apellidos; todas las anteriores nombres."""
-    palabras = " ".join(texto.split()).split(" ")
-    if len(palabras) < 3:
-        raise ValueError("Se necesitan al menos 3 palabras: nombre, paterno y materno")
+    """Acepta criterios incompletos; con tres o más palabras, conserva la regla original."""
+    palabras = texto.split()
+    if not palabras:
+        raise ValueError("Introduce al menos un nombre o apellido")
+    if len(palabras) == 1:
+        return palabras[0], "", ""
+    if len(palabras) == 2:
+        return palabras[0], palabras[1], ""
     return " ".join(palabras[:-2]), palabras[-2], palabras[-1]
 
 

@@ -1,0 +1,7 @@
+# Motor opcional, mismas versiones y modelos que Estado de Cuenta Engine.
+# Usar Python 3.12/3.13 de 64 bits.
+paddleocr>=3.7,<3.8
+paddlepaddle==3.2.0
+paddlex[ocr-core]>=3.7,<3.8
+
+Pillow>=10,<14

@@ -29,7 +29,7 @@ Ver [Guía de distribución portátil](GUIA_PORTABLE.md) y [paso a paso para cap
 5. Pulsa **Consultar lista**. El modo secuencial es el único expuesto en Flet; utiliza el selector de profundidad para decidir cuántas fichas recuperar.
 6. Pulsa **Exportar Excel** cuando termine el lote. Si hay entradas repetidas con exactamente los mismos criterios, se envía una sola consulta y se aplica el mismo resultado a todas esas filas.
 
-**Separación de nombres:** últimas dos palabras = apellidos, todas las anteriores = nombre(s). Ejemplo: `JOSE LUIS CRUZ GOMEZ` → `JOSE LUIS | CRUZ | GOMEZ`. No se adivinan apellidos compuestos: **pulsa el lápiz de la fila en Flet (doble clic en una celda en la interfaz anterior)** (entrada completa, nombre(s), paterno o materno), edita el criterio, pulsa **Enter** para aceptar o **Cancelar** para descartar (Escape en la interfaz anterior). En empresas se edita la primera columna. Cada cambio invalida el resultado anterior de esa fila, de modo que se consulta el valor efectivamente corregido. Las correcciones se conservan mientras su línea original permanezca en el área de entrada. **En búsquedas de PERSONA puedes dejar en blanco cualquiera de las tres celdas individualmente** (Nombre(s), Paterno o Materno); la aplicación enviará ese campo vacío. Debe quedar al menos un criterio con texto para evitar una consulta sin filtros. La primera columna de origen y la razón social deben tener texto. También puedes pegar `MARIA JOSE | DE LA CRUZ | GOMEZ` o ` | CRUZ | ` (tres campos separados por `|`, aunque algunos estén vacíos). La vista previa evita buscar silenciosamente con campos incorrectos.
+**Separación de nombres:** puedes introducir una sola palabra (nombre) o dos palabras (nombre y apellido paterno); los campos restantes se envían vacíos. A partir de tres palabras, las últimas dos son apellidos y todas las anteriores son nombre(s). Ejemplo: `JOSE LUIS CRUZ GOMEZ` → `JOSE LUIS | CRUZ | GOMEZ`. No se adivinan apellidos compuestos: **pulsa el lápiz de la fila en Flet (doble clic en una celda en la interfaz anterior)** (entrada completa, nombre(s), paterno o materno), edita el criterio, pulsa **Enter** para aceptar o **Cancelar** para descartar (Escape en la interfaz anterior). En empresas se edita la primera columna. Cada cambio invalida el resultado anterior de esa fila, de modo que se consulta el valor efectivamente corregido. Las correcciones se conservan mientras su línea original permanezca en el área de entrada. **En búsquedas de PERSONA puedes dejar en blanco cualquiera de las tres celdas individualmente** (Nombre(s), Paterno o Materno); la aplicación enviará ese campo vacío. Debe quedar al menos un criterio con texto para evitar una consulta sin filtros. La primera columna de origen y la razón social deben tener texto. También puedes pegar `MARIA JOSE | DE LA CRUZ | GOMEZ` o ` | CRUZ | ` (tres campos separados por `|`, aunque algunos estén vacíos). La vista previa evita buscar silenciosamente con campos incorrectos.
 
 **Chrome y sesiones:** se intenta conectar a un Chrome habilitado en `127.0.0.1:9222`; un Chrome normal ya abierto **no permite** adjuntar Playwright retroactivamente. Si no existe esa conexión, se abre Chrome con perfil independiente persistente en `%LOCALAPPDATA%\SIGERConsultas\ChromeProfile`, que conserva la sesión y las preferencias **si SIGER no la caduca**. Es normal que el primer inicio exija iniciar sesión de nuevo. Por seguridad, no se lee ni copia el perfil principal de Chrome ni se extraen contraseñas o cookies. No se automatiza CAPTCHA. El indicador verde significa formulario disponible y ViewState presente, no una comprobación independiente del permiso del servidor.
 
@@ -60,7 +60,7 @@ Solo se intenta registrar estructura de tablas, controles, encabezados de una li
 3. Los resultados y fichas se publican en memoria de sesión conforme llegan. El doble clic permite revisar los datos ya recuperados mientras el lote sigue ejecutándose. La columna Datos locales indica cuántas fichas se han resuelto, incluidas las restricciones explícitas y los casos sin acceso a socios. El modal indica el estado de cada empresa.
 4. **Ver socios** abre directamente los socios guardados de la empresa seleccionada, sin enviar solicitudes. **Ver detalle de la empresa** abre la ficha general; si todavía no existe en memoria, requiere sesión activa y trabajador libre. Se pueden filtrar nombres, apellidos y RFC visibles; el filtro recorre todos los socios recuperados y la vista presenta hasta 100 filas por página. Una coincidencia de nombre no acredita identidad y un RFC vacío no equivale a inexistencia. Los datos parciales se conservan con indicación de su estado. CURP y fecha de nacimiento siguen excluidos.
 5. Cerrar Chrome no elimina los datos ya recuperados: pueden consultarse hasta cerrar la aplicación. Las fichas pendientes requieren una sesión activa; no se permite iniciar una segunda navegación concurrente mientras el trabajador está consultando. No se crea ninguna base de datos ni se persisten fichas o socios en archivos.
-6. Las evidencias se conservan como PNG originales en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC. **Ver evidencia** abre la captura de la página de la empresa seleccionada (o la primera página si no hay selección). El visor mantiene la proporción de la imagen, permite copiar la imagen al portapapeles de Windows mediante PowerShell local y descargar el PNG original sin reescalarlo. También permite abrirlo en el visor local. No se envían archivos a GitHub. El tamaño y el contenido final de una captura real deben comprobarse en Windows.
+6. Las evidencias son capturas de la página completa del portal (no sólo del elemento de resultados ni del escritorio), con dimensión nativa y contenido desplazable incluido. Se conservan como PNG originales en carpetas únicas de %LOCALAPPDATA%\SIGERConsultas\EvidenciasRPC. **Ver evidencia** abre la captura de la página de la empresa seleccionada (o la primera página si no hay selección). El visor mantiene la proporción de la imagen, permite copiar la imagen al portapapeles de Windows mediante PowerShell local y descargar el PNG original sin reescalarlo. También permite abrirlo en el visor local. No se envían archivos a GitHub. El tamaño y el contenido final de una captura real deben comprobarse en Windows.
 7. La extracción inicial puede tardar más cuando existen muchas fichas o páginas de socios. La velocidad depende del portal. Las fichas restringidas, los errores y los resultados incompletos se diferencian; no se reintentan indefinidamente. No se cambia Nómina APF, el formato del Excel, los permisos ni el procedimiento de autenticación.
 
 Validar con `VALIDAR.bat` y opcionalmente `VALIDAR.bat --browser` si Chromium está instalado. Probar con una consulta autorizada de pocas coincidencias, revisar los socios durante el lote y cerrar Chrome tras terminar. Probar también un resultado de 57 empresas: con la opción predeterminada intentará recuperar todas las fichas públicas; selecciona Hasta 10 empresas si prefieres revisión bajo demanda. Comprobar copia de imagen en Word y descarga PNG. La validación real del portal permanece pendiente.
@@ -164,3 +164,62 @@ El diagnóstico real mostró que la búsqueda inicial anunció 57 empresas pero 
 - En Ver socios se muestran páginas XML, páginas AJAX/DOM, páginas DOM y segundos. Las restringidas se distinguen en negritas y ocre. La navegación de apertura/cierre de ficha, selección de empresa y evidencias todavía usa el portal cuando es necesario; no se ha implementado un cliente HTTP independiente. No se cambia el acceso por pago, ni se crea una base de datos.
 
 Prueba: ejecutar VALIDAR.bat y después INICIAR.bat. Consultar el mismo criterio de 57 resultados con Todas las fichas públicas. Verificar el total de socios de una ficha de 262 registros, sus métricas y que las empresas restringidas sigan marcadas correctamente. Si las páginas XML son cero, el camino optimizado no estuvo disponible en esa sesión. Comparar el tiempo total y los mensajes de restauración de búsqueda. Probar también cero resultados y una consulta pequeña. No fusionar antes de confirmar en el portal real.
+
+
+## Llenar cédula (1.4.0)
+
+La aplicación conserva los colores y controles originales. **Llenar cédula**
+contiene **Llenar formato** y **Metadatos**. En **Rastrear empresas** siguen los
+módulos Registro Público de Comercio, Nómina APF y PNT.
+
+1. Carga la evaluación socioeconómica CSE (.xlsm o .xlsx compatible) y tu
+   plantilla de Cédula v1.0 (.xlsx). No se incluye ningún expediente o
+   plantilla con datos en el repositorio.
+2. Revisa los metadatos y las cuatro tablas mapeadas; ambas vistas tienen
+   datos personales horizontales, directorio público y un selector de sección
+   que muestra una tabla a la vez. En Metadatos, hijos, padres, hermanos y
+   dependientes se reúnen en Estructura familiar, con la dependencia declarada
+   marcada, desmarcada o no declarada. Activos y pasivos financieros se muestran
+   juntos con su naturaleza diferenciada. La extracción y el mapeo al Excel
+   conservan los registros originales. No se ejecuta VBA: se leen las celdas
+   combinadas, las enlazadas a los controles de formulario y su catálogo
+   Combos. Los renglones ocultos de la evaluación CSE con datos se señalan
+   para revisión, no se incorporan automáticamente.
+3. Al cargar la evaluación se consulta la fotografía del directorio público
+   (solo se envían los tres campos de nombre de la persona evaluada). Una
+   coincidencia nominal exacta y única con fotografía disponible preselecciona
+   su inclusión y la del puesto propuesto (sin sustituir el declarado).
+   La coincidencia no acredita identidad; verifica la foto y desmarca la
+   inclusión si no corresponde. Si se desmarca, se exporta sin imagen ni
+   puesto derivado del directorio. No se consultan fotografías de familiares
+   o referencias. Se elimina la imagen de ejemplo y se usa un tamaño físico
+   fijo que evita deformarla.
+4. Opcionalmente pulsa **Consultar cargos en Nómina APF** para consultar los
+   nombres de Vínculos (un solo envío por nombre normalizado; se omiten
+   menores declarados y nombres no utilizables). Sólo se envían nombres, no
+   relaciones, teléfonos, edades ni expedientes. Revisa los candidatos exactos:
+   los únicos se preseleccionan y los múltiples requieren elección explícita.
+   **Aplicar cargos seleccionados** rellena Institución actual y Puesto actual
+   y añade la fuente y fecha de consulta. No se incorporan remuneraciones ni
+   se afirma vigencia laboral o identidad únicamente por una coincidencia
+   nominal. Las filas no confirmadas quedan sin cargo.
+5. Descarga una copia en Excel. Se conservan las demás hojas y secciones;
+   si hay datos preexistentes en tablas no solicitadas, se pide confirmación.
+   Los datos no declarados quedan en blanco; no se derivan RFC, CURP ni otros
+   identificadores a partir del nombre o nombre de archivo. Se hacen visibles
+   las filas de la hoja que contienen registros mapeados y se limpian filtros
+   de las tablas objetivo; las filas vacías no se desocultan. Los importes
+   se muestran con formato contable y conservan su valor numérico; Tipo de
+   cuenta usa directamente el tipo declarado y Observacion sólo los datos
+   adicionales existentes.
+
+La compatibilidad se valida con las hojas y encabezados de la versión CSE
+revisada y las tablas nombradas de Cédula v1.0; no es un lector de cualquier
+Excel. La información permanece en memoria salvo la copia que decides guardar.
+La situación jurídica se muestra únicamente como información declarada, no
+como clasificación ni decisión.
+
+RPC: las búsquedas con 10 o más resultados guardan solo el conteo. En el
+modal de coincidencias puedes recuperar el listado y luego una ficha
+individual o todas las pendientes, explícitamente. Las consultas con menos
+de diez coincidencias se recuperan automáticamente con el modo predeterminado.
