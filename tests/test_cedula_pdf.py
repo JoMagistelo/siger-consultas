@@ -54,6 +54,42 @@ Nivel jerárquico""")
         self.assertNotIn("HDG: no se pudo verificar teléfono de casa.",h.avisos)
         self.assertEqual(h.datos["correo personal"],"ejemplo@correo.test")
 
+    def test_hdg_capa_texto_con_saltos_vacios_y_columnas(self):
+        h = parse_hdg("""No. celular (+52):                   Correo electrénico institucional:
+
+  5550001111                              institucional@ejemplo.test
+
+Tel. particular:                          Correo electrénico personal:
+
+                                           5550002222.personal@correo.test
+
+Escolaridad (llene la tabla)
+9998887776
+Institucién o entidad:                     Unidad administrativa:
+Secretaria Anticorrupcién y Buen Gobierno   Unidad de ejemplo
+Nombre del puesto o cargo: Cargo de prueba""")
+        self.assertEqual(h.datos["Celular personal"], "5550001111")
+        self.assertEqual(h.datos["correo personal"], "5550002222.personal@correo.test")
+        self.assertNotIn("teléfono de casa", h.datos)
+        self.assertEqual(h.datos["Área"], "Unidad de ejemplo")
+        data = conciliar(self.ev, h)
+        self.assertEqual(data.personales["Celular personal"], "5550001111")
+        self.assertEqual(data.personales["correo personal"], "5550002222.personal@correo.test")
+
+    def test_hdg_contactos_vacios_no_toman_datos_de_otra_fila(self):
+        h = parse_hdg("""No. celular (+52): Correo electrónico institucional:
+
+5550001111@institucional.test
+
+Tel. particular: Correo electrónico personal:
+
+Escolaridad
+5550002222
+otro@ejemplo.test""")
+        self.assertNotIn("Celular personal", h.datos)
+        self.assertNotIn("teléfono de casa", h.datos)
+        self.assertNotIn("correo personal", h.datos)
+
     def test_conciliacion_activos_cerrados_y_reposicion(self):
         report=RCE([Credito("BANORTE","00001111","TARJETA DE CRÉDITO",False,"01/2023",0,True),
                     Credito("BANORTE","00002222","TARJETA DE CRÉDITO",True,"01/2023",200),

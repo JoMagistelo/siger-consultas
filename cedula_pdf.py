@@ -105,39 +105,58 @@ def parse_hdg(texto_pdf):
         if key == "Área" and value:
             value = re.split(r"Nombre\s+del\s+puesto", value, flags=re.I)[0]
         if key == "Área":
-            value = re.sub(r"^Secretar[ií][aá]\s+Anticorrupci[oó]n\s+y\s+Buen\s+Gobierno\s*", "", value, flags=re.I)
+            value = re.sub(r"^Secretar[ií][aá]\s+Anticorrupci[oóeé0]n\s+y\s+Buen\s+Gobierno\b\s*", "", value, flags=re.I)
         if value:
             h.datos[key] = value.strip()
     value = civil(field(r"Estado\s+civil", r"No\.\s*Dependientes"))
     if value:
         h.datos["Estado civil"] = value
-    sin_numero = set()
-    for key, label in (("correo personal", r"Correo\s+electr[oóéè]nico\s+personal"),
-                       ("Celular personal", r"No\.\s*celular\s*(?:\(\+52\))?"),
-                       ("teléfono de casa", r"Tel\.\s*particular")):
+    # En PDF digitalizado con capa de texto pueden intercalarse líneas
+    # vacías entre los rótulos y sus valores. Delimitar por sección, no por
+    # número de saltos de línea, y no buscar en la siguiente fila/columna.
+    celular = r"No\.\s*celular\s*(?:\(\+52\))?"
+    particular = r"Tel\.\s*particular"
+    correo = r"Correo\s+electr[oóéè0]nico\s+(?:personal|institucional)"
+    correo_personal = r"Correo\s+electr[oóéè0]nico\s+personal"
+    limite = (rf"{celular}|{particular}|{correo}|Escolaridad(?=\s|:|$)|"
+              r"Instituci[oóeé0][nñ6]\s+o\s+entidad|Unidad\s+administrativa|"
+              r"Nombre\s+del\s+puesto|Estado\s+civil|Domicilio(?=\s|:|$)|CURP\s*:|RFC\s*:")
+
+    def contacto(label, *, telefono=False):
         m = re.search(label, s, re.I)
         if not m:
-            continue
-        tail = s[m.end():].splitlines()[:2]
+            return []
+        tail = s[m.end():]
+        if telefono:
+            # Formato de dos columnas: descartar el rótulo de correo que
+            # comparte el encabezado, no la línea siguiente con el número.
+            first, sep, rest = tail.partition("\n")
+            first = re.split(correo, first, maxsplit=1, flags=re.I)[0]
+            tail = first + sep + rest
+        block = re.split(limite, tail, maxsplit=1, flags=re.I)[0]
+        # Aceptar como máximo las dos primeras líneas con contenido real.
+        return [line.strip(" :_") for line in block.splitlines()
+                if line.strip(" :_")][:2]
+
+    sin_numero = set()
+    for key, label in (("correo personal", correo_personal),
+                       ("Celular personal", celular),
+                       ("teléfono de casa", particular)):
         if key == "correo personal":
-            # Tras la etiqueta sólo una dirección (no tomar fila institucional).
-            found = re.search(EMAIL, " ".join(tail))
+            found = re.search(EMAIL, " ".join(contacto(label)))
             if found:
                 h.datos[key] = found.group()
-        else:
-            if not tail:
-                continue
-            same = re.split(r"Correo\s+electr", tail[0], flags=re.I)[0]
-            for line in (same, *tail[1:]):
-                # "s/n" es un valor explícito, no un fallo OCR ni un teléfono.
-                if re.match(r"^\s*:?\s*(?:s\s*/\s*n\b|sin\s+n[uú]mero\b|no\s+aplica\b)", line, re.I):
-                    sin_numero.add(key)
-                    break
-                # Teléfono de exactamente 10 dígitos, espacios/guiones opcionales.
-                found = re.search(r"(?<!\d)(?:\d[ \-]?){9}\d(?!\d)", line)
-                if found:
-                    h.datos[key] = re.sub(r"\D", "", found.group())
-                    break
+            continue
+        for line in contacto(label, telefono=True):
+            # No confundir diez dígitos dentro de un correo con un teléfono.
+            line = re.sub(EMAIL, "", line).strip()
+            if re.match(r"^\s*:?\s*(?:s\s*/\s*n\b|sin\s+n[uú]mero\b|no\s+aplica\b)", line, re.I):
+                sin_numero.add(key)
+                break
+            found = re.search(r"(?<!\d)(?:\d[ \-]?){9}\d(?!\d)", line)
+            if found:
+                h.datos[key] = re.sub(r"\D", "", found.group())
+                break
     acad = re.search(r"Escolaridad[\s\S]*?(?=Instituci[oó][nñ6]\s+o\s+entidad|Unidad\s+administrativa|Nombre\s+del\s+puesto)", s, re.I)
     if acad:
         h.cedulas = list(dict.fromkeys(re.findall(r"(?<!\d)\d{6,9}(?!\d)", acad.group())))
