@@ -343,6 +343,29 @@ class DiscrepanciaRFC(IdentidadPendiente):
     """Sólo una discrepancia de homoclave corroborable admite revisión manual."""
 
 
+class DiscrepanciaCURP(IdentidadPendiente):
+    """CURP distintos; la identidad debe corroborarse y el usuario elegir fuente."""
+
+
+def opciones_curp(personales, h):
+    return {fuente: texto(datos.get("CURP")).upper()
+            for fuente, datos in (("CSE", personales), ("HDG", h))
+            if re.fullmatch(CURP_RE, texto(datos.get("CURP")).upper())}
+
+
+def _revision_curp(personales, h, rce):
+    # El CURP en disputa no puede servir como prueba de identidad.
+    expected, obtained = partes_nombre(personales), partes_nombre(h)
+    tokens = _tokens_nombre(expected)
+    if not (all(expected) and all(obtained) and _tokens_nombre(obtained) == tokens
+            and opciones_curp(personales, h)):
+        return False
+    if _id_igual(personales.get("RFC"), h.get("RFC"), RFC_RE) and len(texto(h.get("RFC"))) == 13:
+        return True
+    return bool(rce and rce.nombre and sorted(normalizar(rce.nombre).split()) == tokens
+                and len(texto(rce.rfc)) == 13 and _id_igual(h.get("RFC"), rce.rfc, RFC_RE))
+
+
 def partes_nombre(datos):
     return tuple(normalizar(datos.get(k)) for k in CAMPOS_NOMBRE)
 
@@ -376,7 +399,7 @@ def _revision_rfc(personales, h, rce):
     return born.strftime("%y%m%d") == curp[4:10]
 
 
-def _identity(personales, hdg, rce, *, confirmar_rfc=False):
+def _identity(personales, hdg, rce, *, confirmar_rfc=False, curp_elegida=None):
     """Verifica contradicciones y devuelve si hay que corregir la distribución.
 
     Una permutación exacta de palabras no basta para identificar a alguien:
@@ -386,10 +409,8 @@ def _identity(personales, hdg, rce, *, confirmar_rfc=False):
     expected = partes_nombre(personales)
     tokens = _tokens_nombre(expected)
     h = hdg.datos if hdg else {}
-    if hdg:
-        for key in ("CURP", "RFC"):
-            if personales.get(key) and h.get(key) and normalizar(personales[key]) != normalizar(h[key]):
-                raise ValueError(f"El {key} de la HDG no coincide con la evaluación.")
+    if hdg and personales.get("RFC") and h.get("RFC") and normalizar(personales["RFC"]) != normalizar(h["RFC"]):
+        raise ValueError("El RFC de la HDG no coincide con la evaluación.")
     rfc_confirmado = False
     if rce:
         if rce.nombre and sorted(normalizar(rce.nombre).split()) != tokens:
@@ -404,11 +425,22 @@ def _identity(personales, hdg, rce, *, confirmar_rfc=False):
                 raise DiscrepanciaRFC("HDG y RCE coinciden en nombre, fecha de nacimiento y base del RFC, "
                                      "pero difieren en un carácter de homoclave. Requiere confirmación manual.")
             rfc_confirmado = True
+    curp_confirmado = False
+    if hdg and personales.get("CURP") and h.get("CURP") and normalizar(personales["CURP"]) != normalizar(h["CURP"]):
+        if not _revision_curp(personales, h, rce):
+            if (not rce and all(expected) and all(partes_nombre(h))
+                    and _tokens_nombre(partes_nombre(h)) == tokens):
+                raise IdentidadPendiente("CURP distintos: falta corroborar la identidad con el RCE.")
+            raise ValueError("El CURP de la HDG no coincide con la evaluación y no hay RFC coincidente que corrobore la identidad.")
+        if curp_elegida not in opciones_curp(personales, h):
+            raise DiscrepanciaCURP("CURP distintos en CSE y HDG, con identidad corroborada por nombre y RFC. "
+                                   "Selecciona el CURP que debe quedar en la cédula.")
+        curp_confirmado = True
     obtained = partes_nombre(h)
     if hdg and all(obtained) and obtained != expected:
         if not all(expected) or _tokens_nombre(obtained) != tokens:
             raise ValueError("El nombre de la HDG no coincide con la evaluación. Revisa el archivo y el OCR.")
-        anchored = (rfc_confirmado or _id_igual(personales.get("RFC"), h.get("RFC"), RFC_RE)
+        anchored = (curp_confirmado or rfc_confirmado or _id_igual(personales.get("RFC"), h.get("RFC"), RFC_RE)
                     or _id_igual(personales.get("CURP"), h.get("CURP"), CURP_RE)
                     or bool(rce and rce.nombre and sorted(normalizar(rce.nombre).split()) == tokens
                             and _id_igual(h.get("RFC"), rce.rfc, RFC_RE)))
@@ -419,8 +451,9 @@ def _identity(personales, hdg, rce, *, confirmar_rfc=False):
     return False
 
 
-def conciliar(evaluacion, hdg=None, rce=None, *, confirmar_rfc=False):
-    reordenado = _identity(evaluacion.personales, hdg, rce, confirmar_rfc=confirmar_rfc)
+def conciliar(evaluacion, hdg=None, rce=None, *, confirmar_rfc=False, curp_elegida=None):
+    reordenado = _identity(evaluacion.personales, hdg, rce, confirmar_rfc=confirmar_rfc,
+                          curp_elegida=curp_elegida)
     personal = dict(evaluacion.personales)
     sec = deepcopy(evaluacion.secciones)
     avisos = list(evaluacion.avisos)
@@ -436,6 +469,12 @@ def conciliar(evaluacion, hdg=None, rce=None, *, confirmar_rfc=False):
         for k in ("CURP","RFC","Estado civil","Área","Puesto","correo personal","Celular personal","teléfono de casa"):
             if hdg.datos.get(k):
                 personal[k] = hdg.datos[k]
+        if (curp_elegida in opciones_curp(evaluacion.personales, hdg.datos)
+                and evaluacion.personales.get("CURP") and hdg.datos.get("CURP")
+                and normalizar(evaluacion.personales["CURP"]) != normalizar(hdg.datos["CURP"])):
+            personal["CURP"] = opciones_curp(evaluacion.personales, hdg.datos)[curp_elegida]
+            avisos.append(f"Identificación: CURP discrepante; se eligió el de la {curp_elegida} "
+                          "manualmente para la cédula. Las fuentes originales no se modificaron.")
         avisos.extend(hdg.avisos)
         sec["Cédulas profesionales"] = [{"Cedula": c} for c in hdg.cedulas]
     personal["Estado civil"] = civil(personal.get("Estado civil"))

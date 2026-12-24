@@ -236,6 +236,64 @@ class TestMigration(unittest.TestCase):
             asyncio.run(panel.clear_all(None))
             self.assertFalse(panel.rfc_confirm.visible)
 
+    def test_curp_elegir_fuente_activa_descarga_y_exporta_valor(self):
+        from cedula_pdf import HDG, RCE
+        from expediente import Documento
+        from test_cedula import plantilla_sintetica
+        from openpyxl import load_workbook
+        from openpyxl.utils.cell import range_boundaries
+        from cedula import PERSONALES
+        _, siger, _ = build_workspace(Mock(), FakeWorker)
+        panel = siger.cedula
+        e = {"Nombre(s)":"Persona","Apellido Paterno":"Ejemplo","Apellido Materno":"Prueba",
+             "RFC":"EAPP000101ABC","CURP":"EAPP000101HMCRRR00"}
+        ev = Evaluacion(personales=e)
+        h = HDG(datos={**e,"CURP":"EAPP000101HMCRRRO0"})
+        r = RCE(nombre="Ejemplo Prueba Persona",rfc=e["RFC"])
+        with tempfile.TemporaryDirectory() as tmp, patch("cedula_ui.buscar_foto",return_value=(None,None,"Sin foto")) as lookup:
+            template = Path(tmp)/"formato.xlsx"
+            plantilla_sintetica(template)
+            docs = {"evaluation":Documento("evaluation",Path("CSE.xlsx"),ev),
+                    "template":Documento("template",template,[]),
+                    "hdg":Documento("hdg",Path("datos.pdf"),h),
+                    "rce":Documento("rce",Path("credito.pdf"),r)}
+            with patch("cedula_ui.clasificar_lote",return_value=(docs,[])):
+                asyncio.run(panel.load_paths(["archivo"]))
+            self.assertTrue(panel.curp_select.visible)
+            self.assertIsNone(panel.curp_select.value)
+            self.assertTrue(panel.download.disabled)
+            self.assertIn("selecciona el CURP",panel.file_cards["hdg"][2].value)
+            self.assertEqual([o.key for o in panel.curp_select.options],["CSE","HDG"])
+            for source, wanted in (("CSE",e["CURP"]),("HDG",h.datos["CURP"])):
+                panel.curp_select.value = source
+                asyncio.run(panel.choose_curp(None))
+                self.assertFalse(panel.download.disabled)
+                self.assertIn("4 de 4",panel.file_summary.value)
+                self.assertEqual(panel._personales()["CURP"],wanted)
+                self.assertTrue(panel.curp_select.visible)
+                self.assertEqual(panel.curp_select.value,source)
+                dst = Path(tmp)/(source+".xlsx")
+                with patch("cedula_ui.ft.FilePicker") as picker, patch("cedula_ui.ui.notice"):
+                    picker.return_value.save_file = AsyncMock(return_value=str(dst))
+                    asyncio.run(panel.save(None))
+                self.assertTrue(dst.exists(),panel.status.value)
+                w = load_workbook(dst,data_only=True)
+                try:
+                    sh = next(s for s in w if "DatosGen" in s.tables)
+                    col,row,_,_ = range_boundaries(sh.tables["DatosGen"].ref)
+                    self.assertEqual(sh.cell(row+1+PERSONALES.index("CURP"),col).value,wanted)
+                finally:
+                    w.close()
+            lookup.assert_called_once()
+            with patch("cedula_ui.clasificar_lote",return_value=({"template":docs["template"]},[])):
+                asyncio.run(panel.load_paths(["formato.xlsx"]))
+            self.assertEqual(panel.curp_elegida,"HDG")
+            self.assertFalse(panel.download.disabled)
+            asyncio.run(panel.clear_all(None))
+            self.assertIsNone(panel.curp_elegida)
+            self.assertFalse(panel.curp_select.visible)
+            self.assertTrue(panel.download.disabled)
+
     def test_selector_multiple_y_arrastre_misma_ruta(self):
         from types import SimpleNamespace
         _, siger, _ = build_workspace(Mock(), FakeWorker)

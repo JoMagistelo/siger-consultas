@@ -11,7 +11,7 @@ from cedula import (mapear, exportar, buscar_foto,
                     texto, texto_campo, es_monetario, presente, PERSONALES, TABLAS, vinculos_origen,
                     candidato_vinculo, plan_vinculos, revisar_resultado_vinculo, metadatos_homologados)
 from nomina import ejecutar_lote
-from cedula_pdf import conciliar, partes_nombre, DiscrepanciaRFC
+from cedula_pdf import conciliar, partes_nombre, DiscrepanciaRFC, DiscrepanciaCURP, opciones_curp
 from expediente import TIPOS, Documento, clasificar_lote, resolver_complementos, verificar_complemento
 from cedula import normalizar
 
@@ -46,6 +46,7 @@ class CedulaPanel:
         self.hdg = self.rce = None
         self.pending_hdg = None
         self.confirmed_rfc = False
+        self.curp_elegida = None
         self.template_warnings = []
         self.doc_paths = {}
         self.load_errors = []
@@ -74,6 +75,9 @@ class CedulaPanel:
         self.photo_confirm = ft.Checkbox(label="Incluir fotografía y puesto propuestos por el directorio",
                                          value=False, visible=False, on_change=self.confirm_photo)
         self.rfc_confirm = ft.Checkbox(label="", value=False, visible=False, on_change=self.confirm_rfc)
+        self.curp_note = ft.Text("", size=11, color=ui.BURGUNDY_DARK, selectable=True, visible=False)
+        self.curp_select = ft.Dropdown(label="CURP para la cédula", width=370, dense=True,
+            text_size=12, enable_search=False, visible=False, on_select=self.choose_curp)
         self.template_confirm = ft.Checkbox(label="Confirmo que las secciones existentes de la plantilla son correctas",
                                             value=False, visible=False, on_change=self.confirm_template)
         self.import_expediente = ui.button("Cargar expediente", self.pick_expediente, icon=ft.Icons.UPLOAD_FILE)
@@ -109,7 +113,7 @@ class CedulaPanel:
                        spacing=7, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 self.file_summary,
                 ft.Row([v[0] for v in self.file_cards.values()], spacing=8),
-                self.file_errors, self.rfc_confirm,
+                self.file_errors, self.rfc_confirm, self.curp_note, self.curp_select,
             ], spacing=7), bgcolor=ui.WHITE, padding=10, border_radius=7,
                 border=ft.Border.all(1, "#E5E0DE")),
             self.photo_status, self.template_note, self.template_confirm, self.photo_confirm,
@@ -134,13 +138,17 @@ class CedulaPanel:
         self.form_section.disabled = self.meta_section.disabled = self.busy
         self.template_confirm.disabled = self.busy
         self.rfc_confirm.disabled = self.busy
-        reviewable = False
-        review_hdg = self.hdg if self.confirmed_rfc else (self.pending_hdg.datos if self.pending_hdg else None)
+        self.curp_select.disabled = self.busy
+        reviewable = curp_reviewable = False
+        review_hdg = (self.hdg if self.confirmed_rfc or self.curp_elegida
+                      else (self.pending_hdg.datos if self.pending_hdg else None))
         if self.evaluation is not None and review_hdg is not None and self.rce is not None:
             try:
                 verificar_complemento(self.evaluation,"hdg",review_hdg,rce=self.rce)
             except DiscrepanciaRFC:
                 reviewable = True
+            except DiscrepanciaCURP:
+                curp_reviewable = True
             except ValueError:
                 pass
         self.rfc_confirm.visible = reviewable
@@ -150,6 +158,20 @@ class CedulaPanel:
                 f"(RFC {self.rce.rfc}) son de la misma persona; conservar RFC de la HDG.")
         else:
             self.rfc_confirm.label = ""
+        self.curp_note.visible = self.curp_select.visible = curp_reviewable
+        if curp_reviewable:
+            original = self.evaluation.personales
+            h = review_hdg.datos
+            choices = opciones_curp(original, h)
+            self.curp_note.value = (f"CSE: {texto(original.get('CURP'))}  ·  HDG: {texto(h.get('CURP'))}. "
+                                    "Nombre y RFC corroborados. Elige el dato a exportar tras cotejar los documentos.")
+            self.curp_select.options = [ft.DropdownOption(key=source, text=f"{source}: {value}")
+                                        for source, value in choices.items()]
+            self.curp_select.value = self.curp_elegida
+        else:
+            self.curp_note.value = ""
+            self.curp_select.options = []
+            self.curp_select.value = None
         self.cargos_lookup.disabled = self.busy or not self.evaluation or not plan_vinculos(self.evaluation)
         ui.paint_button(self.cargos_lookup, enabled=not self.cargos_lookup.disabled)
         self.cargos_review.disabled = self.busy or not self.cargos_revision
@@ -168,12 +190,20 @@ class CedulaPanel:
             state.value = ("Validado con avisos" if warning else "Validado") if verified else "Recibido; falta CSE" if loaded else "Pendiente"
             filename.value = self.doc_paths[k].name if loaded and k in self.doc_paths else "Sin archivo"
             if k == "hdg" and not loaded and self.pending_hdg:
-                state.value = "Recibida; falta corroborar identidad"
+                state.value = ("Recibida; selecciona el CURP" if curp_reviewable
+                               else "Recibida; falta corroborar identidad")
                 filename.value = self.pending_hdg.ruta.name
             filename.tooltip = filename.value
             card.bgcolor = ui.GREEN_LIGHT if verified and not warning else ui.GOLD_LIGHT
-        self.file_summary.value = f"{4-len(missing)} de 4 documentos" + (
-            " · Faltan: " + ", ".join(missing) if missing else " · Expediente completo")
+        if curp_reviewable and self.pending_hdg:
+            absent = [title for title in missing if title != TIPOS["hdg"]]
+            self.file_summary.value = (f"{4-len(missing)} de 4 documentos validados · "
+                                       "HDG recibida: elige el CURP para continuar")
+            if absent:
+                self.file_summary.value += " · Faltan: " + ", ".join(absent)
+        else:
+            self.file_summary.value = f"{4-len(missing)} de 4 documentos" + (
+                " · Faltan: " + ", ".join(missing) if missing else " · Expediente completo")
         warnings = list(dict.fromkeys([*(a for d in (self.evaluation, self.hdg, self.rce)
                                         for a in getattr(d, "avisos", [])),
                                         *(self.meta_warnings.value or "").splitlines()]))
@@ -187,7 +217,8 @@ class CedulaPanel:
         self.page.update()
 
     def _datos(self):
-        return conciliar(self.evaluation, self.hdg, self.rce, confirmar_rfc=self.confirmed_rfc)
+        return conciliar(self.evaluation, self.hdg, self.rce, confirmar_rfc=self.confirmed_rfc,
+                         curp_elegida=self.curp_elegida)
 
     def _personales(self):
         data = dict(self._datos().personales)
@@ -260,6 +291,7 @@ class CedulaPanel:
         self.hdg = self.rce = None
         self.pending_hdg = None
         self.confirmed_rfc = False
+        self.curp_elegida = None
         self.doc_paths.pop("hdg", None)
         self.doc_paths.pop("rce", None)
 
@@ -330,8 +362,12 @@ class CedulaPanel:
             if self.pending_hdg is not None:
                 candidates["hdg"].append(self.pending_hdg)
             confirmed_pair = (self.hdg, self.rce) if self.confirmed_rfc else None
+            curp_pair = (self.hdg, self.rce, self.curp_elegida) if self.curp_elegida else None
             chosen, self.pending_hdg, rejected = resolver_complementos(
-                self.evaluation, candidates["hdg"], candidates["rce"], pareja_confirmada=confirmed_pair)
+                self.evaluation, candidates["hdg"], candidates["rce"], pareja_confirmada=confirmed_pair,
+                pareja_curp_confirmada=curp_pair)
+            self.curp_elegida = (curp_pair[2] if curp_pair and "hdg" in chosen and "rce" in chosen
+                and chosen["hdg"].datos is curp_pair[0] and chosen["rce"].datos is curp_pair[1] else None)
             self.load_errors.extend(rejected)
             self.confirmed_rfc = bool(confirmed_pair and "hdg" in chosen and "rce" in chosen
                 and chosen["hdg"].datos is confirmed_pair[0] and chosen["rce"].datos is confirmed_pair[1])
@@ -362,6 +398,49 @@ class CedulaPanel:
             self.status.value = "No se pudo completar la carga. Revisa los archivos y vuelve a intentarlo."
         finally:
             self.busy = False
+            self.render()
+
+    async def choose_curp(self, e):
+        """Conservar ambas fuentes, aplicar sólo el CURP seleccionado a la copia."""
+        if self.busy or not self.evaluation or not self.rce:
+            self._controls()
+            return
+        source = self.curp_select.value
+        pending = self.pending_hdg
+        h = pending.datos if pending else self.hdg if self.curp_elegida else None
+        if not h:
+            self._controls()
+            return
+        try:
+            try:
+                verificar_complemento(self.evaluation, "hdg", h, rce=self.rce)
+            except DiscrepanciaCURP:
+                pass
+            else:
+                self._controls()
+                return
+            verificar_complemento(self.evaluation, "hdg", h, rce=self.rce, curp_elegida=source)
+            verificar_complemento(self.evaluation, "rce", self.rce, hdg=h, curp_elegida=source)
+        except ValueError:
+            self.status.value = "Selecciona un CURP válido de las fuentes corroboradas."
+            self._controls()
+            return
+        self.curp_elegida = source
+        if pending:
+            self.hdg = h
+            self.doc_paths["hdg"] = pending.ruta
+            self.pending_hdg = None
+            self.load_errors = [a for a in self.load_errors if not a.startswith(pending.ruta.name+":")]
+        self.status.value = f"CURP de la {source} seleccionado para la cédula. Revisa los avisos."
+        if pending:
+            self.busy = True
+            try:
+                self.render()
+                await self._fetch()
+            finally:
+                self.busy = False
+                self.render()
+        else:
             self.render()
 
     async def confirm_rfc(self, e):

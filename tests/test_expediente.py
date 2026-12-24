@@ -5,7 +5,7 @@ from unittest.mock import patch
 import unittest
 import fitz
 from cedula import Evaluacion
-from cedula_pdf import HDG, RCE, conciliar, IdentidadPendiente, DiscrepanciaRFC, _nacimiento_rce
+from cedula_pdf import HDG, RCE, conciliar, IdentidadPendiente, DiscrepanciaRFC, DiscrepanciaCURP, _nacimiento_rce
 from expediente import Documento, clasificar_lote, identificar, verificar_complemento, resolver_complementos
 from windows_expediente_drop import expediente_drop_paths, drop_window_geometry
 from test_cedula import plantilla_sintetica, evaluacion_sintetica
@@ -147,6 +147,52 @@ class TestExpediente(unittest.TestCase):
                         RCE(nombre=r.datos.nombre,rfc="OAPP000101ABX",nacimiento="2000-01-01")):
             with self.assertRaises(ValueError):
                 verificar_complemento(ev,"hdg",h.datos,rce=invalid,confirmar_rfc=True)
+
+    def test_curp_distintos_requieren_elegir_sin_modificar_fuentes(self):
+        original = {"Nombre(s)":"Persona","Apellido Paterno":"Ejemplo","Apellido Materno":"Prueba",
+                    "RFC":"EAPP000101ABC","CURP":"EAPP000101HMCRRR00"}
+        ev = Evaluacion(personales=dict(original))
+        h = Documento("hdg",Path("datos.pdf"),HDG(datos={**original,"CURP":"EAPP000101HMCRRRO0"}))
+        r = Documento("rce",Path("credito.pdf"),RCE(nombre="Ejemplo Prueba Persona",rfc=original["RFC"]))
+        for rces in ([], [r]):
+            chosen,pending,errors = resolver_complementos(ev,[h],rces)
+            self.assertNotIn("hdg",chosen)
+            self.assertIs(pending,h)
+            self.assertTrue(errors)
+        with self.assertRaises(DiscrepanciaCURP):
+            conciliar(ev,h.datos,r.datos)
+        for source, value in (("CSE",original["CURP"]),("HDG",h.datos.datos["CURP"])):
+            chosen,pending,errors = resolver_complementos(ev,[h],[r],
+                pareja_curp_confirmada=(h.datos,r.datos,source))
+            self.assertEqual(chosen,{"hdg":h,"rce":r})
+            self.assertIsNone(pending)
+            self.assertFalse(errors)
+            data = conciliar(ev,h.datos,r.datos,curp_elegida=source)
+            self.assertEqual(data.personales["CURP"],value)
+            self.assertTrue(any(f"de la {source}" in msg for msg in data.avisos))
+        self.assertEqual(ev.personales,original)
+        self.assertNotEqual(h.datos.datos["CURP"],original["CURP"])
+        for source in (None,"otro", "EAPP000101HMCRRR00"):
+            with self.assertRaises(DiscrepanciaCURP):
+                conciliar(ev,h.datos,r.datos,curp_elegida=source)
+        invalid = HDG(datos={**h.datos.datos,"Apellido Materno":"Otro"})
+        with self.assertRaises(ValueError):
+            conciliar(ev,invalid,r.datos,curp_elegida="CSE")
+        invalid = HDG(datos={**h.datos.datos,"RFC":"EAPP000101XYZ"})
+        with self.assertRaises(ValueError):
+            conciliar(ev,invalid,r.datos,curp_elegida="CSE")
+        invalid_rce = RCE(nombre="Ejemplo Prueba Persona",rfc="EAPP000101XYZ")
+        with self.assertRaises(ValueError):
+            conciliar(ev,h.datos,invalid_rce,curp_elegida="CSE")
+        unverified = Evaluacion(personales={**original,"RFC":None})
+        with self.assertRaises(ValueError):
+            conciliar(unverified,HDG(datos={**h.datos.datos,"RFC":None}),r.datos,curp_elegida="CSE")
+        # Una aceptación previa nunca se aplica a otro documento.
+        h2 = Documento("hdg",Path("otro.pdf"),HDG(datos=dict(h.datos.datos)))
+        chosen,pending,errors = resolver_complementos(ev,[h2],[r],
+            pareja_curp_confirmada=(h.datos,r.datos,"CSE"))
+        self.assertIs(pending,h2)
+        self.assertNotIn("hdg",chosen)
 
     def test_drop_filtros_y_margen_dpi(self):
         with TemporaryDirectory() as tmp:

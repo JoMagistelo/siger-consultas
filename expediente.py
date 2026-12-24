@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cedula import _leer_libro, extraer, validar_plantilla, normalizar, texto
-from cedula_pdf import _pdf, _ocr, parse_hdg, leer_rce, partes_nombre, _identity, IdentidadPendiente, DiscrepanciaRFC
+from cedula_pdf import _pdf, _ocr, parse_hdg, leer_rce, partes_nombre, _identity, IdentidadPendiente, DiscrepanciaRFC, DiscrepanciaCURP
 
 TIPOS = {
     "evaluation": "Evaluación socioeconómica (CSE)",
@@ -104,26 +104,26 @@ def _equal_id(a, b):
     return bool(a and b and normalizar(a) == normalizar(b))
 
 
-def verificar_complemento(evaluation, kind, document, hdg=None, rce=None, *, confirmar_rfc=False):
+def verificar_complemento(evaluation, kind, document, hdg=None, rce=None, *, confirmar_rfc=False, curp_elegida=None):
     """Exigir al menos una coincidencia positiva; rechazar contradicciones."""
     e = evaluation.personales
     if kind == "hdg":
         h = document.datos
-        corrected = _identity(e, document, rce, confirmar_rfc=confirmar_rfc)
+        corrected = _identity(e, document, rce, confirmar_rfc=confirmar_rfc, curp_elegida=curp_elegida)
         positive = corrected or bool(all(partes_nombre(h)) and partes_nombre(e) == partes_nombre(h))
         positive |= any(_equal_id(e.get(k), h.get(k)) for k in ("CURP", "RFC"))
     elif kind == "rce":
         positive = bool(_name(e) and document.nombre and
                         sorted(_name(e).split()) == sorted(normalizar(document.nombre).split()))
         positive |= _equal_id((hdg.datos.get("RFC") if hdg else None) or e.get("RFC"), document.rfc)
-        _identity(e, hdg, document, confirmar_rfc=confirmar_rfc)
+        _identity(e, hdg, document, confirmar_rfc=confirmar_rfc, curp_elegida=curp_elegida)
     else:
         raise ValueError("Complemento desconocido.")
     if not positive:
         raise ValueError("No se pudo verificar que el documento pertenezca a esta evaluación. Revisa identidad y OCR.")
 
 
-def resolver_complementos(evaluation, hdgs, rces, *, pareja_confirmada=None):
+def resolver_complementos(evaluation, hdgs, rces, *, pareja_confirmada=None, pareja_curp_confirmada=None):
     """Selecciona una pareja compatible (nuevos primero), o sólo documentos válidos.
 
     Las listas contienen Documento(s) nuevos y previamente aceptados. Una HDG
@@ -150,12 +150,17 @@ def resolver_complementos(evaluation, hdgs, rces, *, pareja_confirmada=None):
             try:
                 confirmed = bool(pareja_confirmada and pareja_confirmada[0] is h.datos
                                  and pareja_confirmada[1] is r.datos)
-                verificar_complemento(evaluation, "hdg", h.datos, rce=r.datos, confirmar_rfc=confirmed)
-                verificar_complemento(evaluation, "rce", r.datos, hdg=h.datos, confirmar_rfc=confirmed)
+                curp_elegida = (pareja_curp_confirmada[2] if pareja_curp_confirmada
+                                and pareja_curp_confirmada[0] is h.datos
+                                and pareja_curp_confirmada[1] is r.datos else None)
+                verificar_complemento(evaluation, "hdg", h.datos, rce=r.datos,
+                                      confirmar_rfc=confirmed, curp_elegida=curp_elegida)
+                verificar_complemento(evaluation, "rce", r.datos, hdg=h.datos,
+                                      confirmar_rfc=confirmed, curp_elegida=curp_elegida)
                 chosen = {"hdg": h, "rce": r}
                 break
             except ValueError as exc:
-                if isinstance(exc, DiscrepanciaRFC) and review_pair is None:
+                if isinstance(exc, (DiscrepanciaRFC, DiscrepanciaCURP)) and review_pair is None:
                     review_pair = (h, r)
                 failures[("hdg", i)] = str(exc)
                 failures[("rce", j)] = str(exc)
