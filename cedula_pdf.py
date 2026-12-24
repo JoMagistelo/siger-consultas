@@ -108,9 +108,13 @@ def parse_hdg(texto_pdf):
             value = re.sub(r"^Secretar[ií][aá]\s+Anticorrupci[oóeé0]n\s+y\s+Buen\s+Gobierno\b\s*", "", value, flags=re.I)
         if value:
             h.datos[key] = value.strip()
-    value = civil(field(r"Estado\s+civil", r"No\.\s*Dependientes"))
+    civil_raw = field(r"Estado\s+civil", r"No\.?\s*Dependientes|C[oó]nyuge")
+    civil_sin_seleccionar = bool(re.match(r"^seleccione\b", normalizar(civil_raw)))
+    value = None if civil_sin_seleccionar else civil(civil_raw)
     if value:
         h.datos["Estado civil"] = value
+    elif civil_sin_seleccionar:
+        h.avisos.append("HDG: Estado civil sin seleccionar en el documento.")
     # En PDF digitalizado con capa de texto pueden intercalarse líneas
     # vacías entre los rótulos y sus valores. Delimitar por sección, no por
     # número de saltos de línea, y no buscar en la siguiente fila/columna.
@@ -161,7 +165,7 @@ def parse_hdg(texto_pdf):
     if acad:
         h.cedulas = list(dict.fromkeys(re.findall(r"(?<!\d)\d{6,9}(?!\d)", acad.group())))
     for k in ("CURP", "RFC", "Estado civil", "Área", "Puesto", "correo personal", "Celular personal", "teléfono de casa"):
-        if not h.datos.get(k) and k not in sin_numero:
+        if not h.datos.get(k) and k not in sin_numero and not (k == "Estado civil" and civil_sin_seleccionar):
             h.avisos.append(f"HDG: no se pudo verificar {k}.")
     return h
 
@@ -314,11 +318,26 @@ def _nacimiento_rce(lines):
     return ""
 
 
+def es_rce(contenido):
+    """Reconocer el encabezado clásico y MI BURÓ de personas físicas.
+
+    No aceptar una mención suelta a la marca ni decidir por el nombre del
+    archivo. Para el nuevo encabezado exigir las etiquetas de identificación
+    y consulta del propio reporte; el lector valida además sus tablas.
+    """
+    n = normalizar(contenido)
+    if "reporte de credito especial" in n:
+        return True
+    return all(label in n for label in ("mi buro", "personas fisicas",
+               "fecha de consulta", "folio de consulta", "datos generales",
+               "nombre:", "fecha de nacimiento", "rfc:"))
+
+
 def leer_rce(path):
     with _pdf(path) as doc:
         lines = [_lines(p) for p in doc]
         plain = "\n".join(t for _,_,t in lines[0]) if lines else ""
-    if "reporte de credito especial" not in normalizar(plain):
+    if not es_rce(plain):
         raise ValueError("No se reconoció el Reporte de Crédito Especial digital. No se inferirán pasivos de un formato no reconocido.")
     name = re.search(r"Nombre:\s*([^\n]+)", plain)
     rfc = re.search(r"\b"+RFC_RE+r"\b", plain)
@@ -495,6 +514,8 @@ def conciliar(evaluacion, hdg=None, rce=None, *, confirmar_rfc=False, curp_elegi
             avisos.append(f"Identificación: CURP discrepante; se eligió el de la {curp_elegida} "
                           "manualmente para la cédula. Las fuentes originales no se modificaron.")
         avisos.extend(hdg.avisos)
+        if not hdg.datos.get("Estado civil") and civil(evaluacion.personales.get("Estado civil")):
+            avisos.append("Identificación: se conserva el estado civil de la CSE porque la HDG no aporta un valor verificable.")
         sec["Cédulas profesionales"] = [{"Cedula": c} for c in hdg.cedulas]
     personal["Estado civil"] = civil(personal.get("Estado civil"))
     personal.update({"Institución": INSTITUCION, "Día de evaluación 1": None, "Día de evaluación 2": None, "Motivo":"Prueba Piloto"})

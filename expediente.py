@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cedula import _leer_libro, extraer, validar_plantilla, normalizar, texto
-from cedula_pdf import _pdf, _ocr, parse_hdg, leer_rce, partes_nombre, _identity, IdentidadPendiente, DiscrepanciaRFC, DiscrepanciaCURP
+from cedula_pdf import _pdf, _ocr, parse_hdg, leer_rce, es_rce, partes_nombre, _identity, IdentidadPendiente, DiscrepanciaRFC, DiscrepanciaCURP
 
 TIPOS = {
     "evaluation": "Evaluación socioeconómica (CSE)",
@@ -49,11 +49,11 @@ def identificar(path, *, ocr=_ocr):
         if not len(doc):
             raise ValueError("PDF vacío.")
         first = doc[0].get_text(sort=True)
-        is_rce = "reporte de credito especial" in normalizar(first)
+        is_rce = es_rce(first)
         if not is_rce:
             if len(first.strip()) < 80:
                 first = ocr(doc[0])
-            if "reporte de credito especial" in normalizar(first):
+            if es_rce(first):
                 raise ValueError("Se identificó un RCE escaneado; se necesita el RCE digital para leer sus tablas con precisión.")
             if not es_hdg(first):
                 raise ValueError("No se identificó una HDG ni un RCE compatible en el PDF.")
