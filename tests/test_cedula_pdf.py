@@ -6,7 +6,7 @@ import unittest
 from openpyxl import load_workbook
 from openpyxl.worksheet.table import Table
 from cedula import Evaluacion, mapear, exportar, revisar_resultado_vinculo
-from cedula_pdf import HDG, RCE, Credito, conciliar, parse_hdg, civil, _summary, _details, leer_rce
+from cedula_pdf import HDG, RCE, Credito, conciliar, parse_hdg, civil, es_rce, _summary, _details, leer_rce
 from nomina import Resultado
 from test_cedula import plantilla_sintetica
 
@@ -107,6 +107,34 @@ otro@ejemplo.test""")
         self.assertIn("No reportado",rows[1]["Observacion"])
         self.assertEqual(len(self.ev.secciones["Pasivos financieros"]),1)
 
+    def test_hdg_estado_civil_sin_seleccionar_conserva_cse(self):
+        h = parse_hdg("Estado civil: Seleccione No. Dependientes económicos: (2)\nCónyuge: No")
+        self.assertNotIn("Estado civil", h.datos)
+        self.assertIn("HDG: Estado civil sin seleccionar en el documento.", h.avisos)
+        self.ev.personales["Estado civil"] = "Persona Divorciada"
+        data = conciliar(self.ev, h)
+        self.assertEqual(data.personales["Estado civil"], "Divorciado(a)")
+        self.assertTrue(any("se conserva el estado civil de la CSE" in a for a in data.avisos))
+
+    def test_mi_buro_no_identifica_marca_suelta_ni_acepta_sin_resumen(self):
+        import fitz
+        from expediente import identificar
+        title = "MI BURÓ Personas Físicas"
+        self.assertFalse(es_rce(title))
+        header = ("MI BURÓ Personas Físicas\nFecha de Consulta\nFolio de Consulta\n"
+                  "DATOS GENERALES\nNombre: Persona Ejemplo Prueba\n"
+                  "Fecha de Nacimiento: 01-ENE-2000 RFC: EAPP000101ABC")
+        self.assertTrue(es_rce(header))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"sin_resumen.pdf"
+            doc = fitz.open()
+            page = doc.new_page()
+            page.insert_text((20,30), header)
+            doc.save(path)
+            doc.close()
+            with self.assertRaisesRegex(ValueError, "resumen"):
+                identificar(path)
+
     def test_rce_columnas_apertura_y_saldo(self):
         lines=[(48,100,"BANORTE"),(201,100,"00001111"),(289,100,"TARJETA DE CRÉDITO"),(400,101,"ACTIVO")]
         summary=_summary(lines)
@@ -129,7 +157,16 @@ otro@ejemplo.test""")
                 def put(page, x, y, value):
                     page.insert_text((x*scale, y*scale), value, fontsize=7*scale)
                 page = doc.new_page(width=width, height=height)
-                put(page, 15, 20, "REPORTE DE CRÉDITO ESPECIAL")
+                if width == 800:
+                    put(page, 15, 12, "MI BURÓ")
+                    put(page, 125, 12, "Personas Físicas")
+                    put(page, 350, 12, "Fecha de Consulta")
+                    put(page, 350, 23, "Folio de Consulta")
+                    put(page, 15, 25, "DATOS GENERALES")
+                    put(page, 310, 35, "Fecha de Nacimiento: 01-ENE-2000")
+                    put(page, 15, 46, "RFC: EAPP000101ABC")
+                else:
+                    put(page, 15, 20, "REPORTE DE CRÉDITO ESPECIAL")
                 put(page, 15, 35, "Nombre: Persona Ejemplo Prueba")
                 put(page, 15, 70, "RESUMEN DE CRÉDITOS")
                 for i, (account, status) in enumerate((("00001111", "ACTIVO"), ("ABCD1234XY", "CERRADO"))):
@@ -161,6 +198,9 @@ otro@ejemplo.test""")
                 doc.close()
                 report = leer_rce(p)
                 self.assertEqual(len(report.creditos), 2)
+                if width == 800:
+                    self.assertEqual(report.rfc, "EAPP000101ABC")
+                    self.assertEqual(report.nacimiento, "2000-01-01")
                 self.assertEqual(report.creditos[1].cuenta, "ABCD1234XY")
                 self.assertEqual(report.creditos[1].banco, "BANCO FICTICIO")
                 self.assertEqual([(c.activo,c.apertura,c.saldo,c.moneda) for c in report.creditos],
